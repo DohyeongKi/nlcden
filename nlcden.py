@@ -1,6 +1,7 @@
 import numpy as np
 import cvxpy as cp
-from typing import Self, Optional
+import warnings
+from typing import Self, Optional, Union, Sequence
 from numpy.typing import ArrayLike
 
 class NLCDensity:
@@ -21,9 +22,11 @@ class NLCDensity:
         Number of decimal digits to which the training samples are rounded 
         before fitting the estimator. If None, no rounding is performed.
 
-    solver : str or None, default=None
-        Solver used for the CVXPY optimization. If None, the default solver 
-        selected by CVXPY is used.
+    solver : str, sequence of str, or None, default=None
+        Solver(s) used for the CVXPY optimization. If a sequence is given, 
+        the solvers are tried in order until one succeeds. If None, a default 
+        solver list is used (MOSEK -> CLARABEL -> SCS if MOSEK is available, 
+        otherwise CLARABEL -> SCS).
 
     integral_tol : float, default=1e-4
         Numerical tolerance used when evaluating the integral of the fitted 
@@ -56,7 +59,7 @@ class NLCDensity:
 
     def __init__(self, method: str = "nlc", V: float = 1.0, 
                  round_digits: Optional[int] = 3,
-                 solver: Optional[str] = None, 
+                 solver: Optional[Union[str, Sequence[str]]] = None, 
                  integral_tol: float = 1e-4,
                  support_tol: float = 1e-10) -> None:
         if method not in ("nlc", "lc"):
@@ -179,13 +182,27 @@ class NLCDensity:
         )
 
         if self.solver is None:
-            prob.solve()
-        else:
-            prob.solve(solver=self.solver)
+            solver_list = (
+                [cp.MOSEK, cp.CLARABEL, cp.SCS] 
+                if "MOSEK" in cp.installed_solvers() else [cp.CLARABEL, cp.SCS]
+            ) 
+        else: 
+            solver_list = (
+                [self.solver] if isinstance(self.solver, str) 
+                else list(self.solver)
+            )
 
-        if prob.status not in (cp.OPTIMAL, cp.OPTIMAL_INACCURATE):
+        try:
+            prob.solve(solver_path=solver_list, verbose=False)
+        except Exception as e:
             raise RuntimeError(
-                f"CVXPY optimization failed: solver status {prob.status}."
+                f"CVXPY optimization failed for solvers {solver_list}."
+            ) from e
+
+        if prob.status != cp.OPTIMAL:
+            warnings.warn(
+                f"CVXPY optimization status: {prob.status}.", 
+                RuntimeWarning, stacklevel=2
             )
 
         # Extract the fitted log-density values at the knots
