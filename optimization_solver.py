@@ -6,7 +6,8 @@ from typing import Optional, Union, Sequence
 def solve_cvx_problem(
     X_unique: np.ndarray, sample_freqs: np.ndarray, method: str,
     V: Union[float, Sequence[float]],
-    solver: Optional[Union[str, Sequence[str]]], warm_start: bool
+    solver: Optional[Union[str, Sequence[str]]], warm_start: bool, 
+    verbose: bool
 ) -> tuple[np.ndarray, np.ndarray, Optional[list[float]]]:
     """Solve the maximum-likelihood estimation problems using CVXPY.
 
@@ -38,6 +39,9 @@ def solve_cvx_problem(
         Whether to warm-start repeated solves of the CVXPY optimization
         problem. Used only when ``method="nlc"`` and multiple values of
         ``V`` are supplied.
+
+    verbose : bool
+        Whether to print optimization progress messages.
 
     Returns
     -------
@@ -148,22 +152,25 @@ def solve_cvx_problem(
     n_successful_V = len(V_list)
 
     # Solve the CVXPY optimization problem for each value of V
-    print(
-        "Start solving the optimization problems using CVXPY and solvers: "
-        f"{solver_list}."
-    )
+    if verbose:
+        print(
+            "Start solving the optimization problems using CVXPY and solvers: "
+            f"{solver_list}."
+        )
     
     for V_idx, V_val in enumerate(V_list):
         if method == "nlc":
             V_param.value = V_val
 
-        print(f"Start solving the optimization problem for V = {V_val}.")
+        if verbose:
+            print(f"Start solving the optimization problem for V = {V_val}.")
         try:
             prob.solve(
-                solver_path=solver_list, warm_start=(warm_start and V_idx > 0)
+                solver_path=solver_list, warm_start=(warm_start and V_idx > 0),
+                verbose=False
             )
         except Exception as exc:
-            print(f"Optimization failed with error: {exc}")
+            print(f"Optimization failed for V = {V_val} with error: {exc}")
 
             # Do not try larger values of V if the current solve fails
             print(f"Values of V larger than {V_val} will not be tried.")
@@ -179,10 +186,11 @@ def solve_cvx_problem(
             n_successful_V = V_idx
             break
             
-        print(
-            f"Optimization completed for V = {V_val} with "
-            f"status {prob.status!r}."
-        )
+        if verbose:
+            print(
+                f"Optimization completed for V = {V_val} with "
+                f"status {prob.status!r}."
+            )
 
         opt_log_density[V_idx, :] = log_density.value
 

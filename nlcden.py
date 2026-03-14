@@ -35,6 +35,9 @@ class NLCDensity:
         problem. Used only when ``method="nlc"`` and multiple values of
         ``V`` are supplied.
 
+    verbose : bool, default=True
+        Whether to print optimization progress messages during fitting.
+
     integral_tol : float, default=1e-4
         Numerical tolerance used when evaluating the integral of the
         fitted density for renormalization. If the difference between
@@ -83,7 +86,8 @@ class NLCDensity:
                  V: Union[float, Sequence[float]] = 1.0,
                  round_digits: Optional[int] = 3,
                  solver: Optional[Union[str, Sequence[str]]] = None,
-                 warm_start: bool = True, integral_tol: float = 1e-4,
+                 warm_start: bool = True, verbose: bool = True,
+                 integral_tol: float = 1e-4, 
                  support_tol: float = 1e-10) -> None:
         if method not in ("nlc", "lc"):
             raise ValueError(
@@ -167,6 +171,11 @@ class NLCDensity:
                 f"Invalid warm_start: {warm_start!r}. Must be a boolean."
             )
 
+        if not isinstance(verbose, bool):
+            raise TypeError(
+                f"Invalid verbose: {verbose!r}. Must be a boolean."
+            )
+
         if (not isinstance(integral_tol, numbers.Real)
             or not np.isfinite(integral_tol)):
             raise TypeError(
@@ -194,6 +203,7 @@ class NLCDensity:
         self.round_digits = round_digits
         self.solver = solver
         self.warm_start = warm_start
+        self.verbose = verbose
         self.integral_tol = integral_tol
         self.support_tol = support_tol
 
@@ -237,7 +247,7 @@ class NLCDensity:
         # Solve the maximum-likelihood estimation problems using CVXPY
         knots, opt_log_density, successful_V = solve_cvx_problem(
             X_unique, sample_freqs, self.method, self.V, self.solver,
-            self.warm_start
+            self.warm_start, self.verbose
         )
 
         opt_log_density_diff = np.diff(opt_log_density, axis=1)
