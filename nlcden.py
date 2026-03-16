@@ -5,6 +5,14 @@ from typing import Self, Optional, Union, Sequence
 from numpy.typing import ArrayLike
 from optimization_solver import solve_cvx_problem
 
+"""
+Todo:
+    - Default V values: 
+        * Specify the number of V values instead.
+        * How to determine minimal and maximal V?
+        * Equally spaced on the log-scale?
+"""
+
 class NLCDensity:
     """
     Parameters
@@ -89,20 +97,82 @@ class NLCDensity:
                  warm_start: bool = True, verbose: bool = True,
                  integral_tol: float = 1e-4, 
                  support_tol: float = 1e-10) -> None:
-        if method not in ("nlc", "lc"):
+        self.method = method
+        self.V = V
+        self.round_digits = round_digits
+        self.solver = solver
+        self.warm_start = warm_start
+        self.verbose = verbose
+        self.integral_tol = integral_tol
+        self.support_tol = support_tol
+
+        self._validate_params()
+
+    def get_params(self) -> dict:
+        """Get parameters of the density estimator.
+
+        Returns
+        -------
+        params : dict
+            Parameter names mapped to their values.
+        """
+        return {
+            "method": self.method,
+            "V": self.V,
+            "round_digits": self.round_digits,
+            "solver": self.solver,
+            "warm_start": self.warm_start,
+            "verbose": self.verbose,
+            "integral_tol": self.integral_tol,
+            "support_tol": self.support_tol,
+        }
+
+    def set_params(self, **params) -> Self:
+        """Set parameters of the density estimator.
+
+        Parameters
+        ----------
+        **params : dict
+            Estimator parameters to be set.
+
+        Returns
+        -------
+        self : NLCDensity
+            Returns self.
+        """
+        if not params:
+            return self
+
+        valid_params = self.get_params()
+        for key, value in params.items():
+            if key not in valid_params:
+                raise ValueError(
+                    f"Invalid parameter: {key!r}. Valid parameters are "
+                    f"{sorted(valid_params.keys())}."
+                )
+            
+            setattr(self, key, value)
+
+        self._validate_params()
+        return self
+
+    def _validate_params(self) -> None:
+        """Validate types and values of parameters."""
+        if self.method not in ("nlc", "lc"):
             raise ValueError(
-                f"Invalid method: {method!r}. Must be either 'nlc' or 'lc'."
+                f"Invalid method: {self.method!r}. Must be either 'nlc' or "
+                "'lc'."
             )
-        if method == "nlc":
-            if isinstance(V, numbers.Real):
-                if not np.isfinite(V) or V <= 0:
+        if self.method == "nlc":
+            if isinstance(self.V, numbers.Real):
+                if not np.isfinite(self.V) or self.V <= 0:
                     raise ValueError(
-                        f"Invalid V: {V!r}. Must be a positive finite real "
-                        "number when method = 'nlc'."
+                        f"Invalid V: {self.V!r}. Must be a positive finite "
+                        "real number when method = 'nlc'."
                     )
             else:
                 try:
-                    V_array = np.asarray(V, dtype=np.float64)
+                    V_array = np.asarray(self.V, dtype=np.float64)
                 except (TypeError, ValueError) as exc:
                     raise TypeError(
                         "V must be a positive finite real number or a "
@@ -123,24 +193,24 @@ class NLCDensity:
                         "method = 'nlc'."
                     )
 
-        if round_digits is not None:
-            if not isinstance(round_digits, int):
+        if self.round_digits is not None:
+            if not isinstance(self.round_digits, numbers.Integral):
                 raise TypeError(
-                    f"Invalid round_digits: {round_digits!r}. Must be an "
+                    f"Invalid round_digits: {self.round_digits!r}. Must be an "
                     "integer or None."
                 )
 
-        if solver is not None:
+        if self.solver is not None:
             installed_solvers = set(cp.installed_solvers())
-            if isinstance(solver, str):
-                if solver not in installed_solvers:
+            if isinstance(self.solver, str):
+                if self.solver not in installed_solvers:
                     raise ValueError(
-                        f"Invalid solver: {solver!r}. Must be one of "
+                        f"Invalid solver: {self.solver!r}. Must be one of "
                         f"{sorted(installed_solvers)}."
                     )
             else:
                 try:
-                    solver_list = list(solver)
+                    solver_list = list(self.solver)
                 except TypeError as exc:
                     raise TypeError(
                         "solver must be a string, a non-empty sequence of "
@@ -166,46 +236,38 @@ class NLCDensity:
                         f"chosen from {sorted(installed_solvers)}."
                     )
 
-        if not isinstance(warm_start, bool):
+        if not isinstance(self.warm_start, bool):
             raise TypeError(
-                f"Invalid warm_start: {warm_start!r}. Must be a boolean."
+                f"Invalid warm_start: {self.warm_start!r}. Must be a boolean."
             )
 
-        if not isinstance(verbose, bool):
+        if not isinstance(self.verbose, bool):
             raise TypeError(
-                f"Invalid verbose: {verbose!r}. Must be a boolean."
+                f"Invalid verbose: {self.verbose!r}. Must be a boolean."
             )
 
-        if (not isinstance(integral_tol, numbers.Real)
-            or not np.isfinite(integral_tol)):
+        if (not isinstance(self.integral_tol, numbers.Real)
+            or not np.isfinite(self.integral_tol)):
             raise TypeError(
-                f"Invalid integral_tol: {integral_tol!r}. Must be a finite "
+                f"Invalid integral_tol: {self.integral_tol!r}. Must be a "
+                "finite real number."
+            )
+        if self.integral_tol <= 0:
+            raise ValueError(
+                f"Invalid integral_tol: {self.integral_tol!r}. Must be "
+                "positive."
+            )
+
+        if (not isinstance(self.support_tol, numbers.Real)
+            or not np.isfinite(self.support_tol)):
+            raise TypeError(
+                f"Invalid support_tol: {self.support_tol!r}. Must be a finite "
                 "real number."
             )
-        if integral_tol <= 0:
+        if self.support_tol <= 0:
             raise ValueError(
-                f"Invalid integral_tol: {integral_tol!r}. Must be positive."
+                f"Invalid support_tol: {self.support_tol!r}. Must be positive."
             )
-
-        if (not isinstance(support_tol, numbers.Real)
-            or not np.isfinite(support_tol)):
-            raise TypeError(
-                f"Invalid support_tol: {support_tol!r}. Must be a finite real "
-                "number."
-            )
-        if support_tol <= 0:
-            raise ValueError(
-                f"Invalid support_tol: {support_tol!r}. Must be positive."
-            )
-
-        self.method = method
-        self.V = V
-        self.round_digits = round_digits
-        self.solver = solver
-        self.warm_start = warm_start
-        self.verbose = verbose
-        self.integral_tol = integral_tol
-        self.support_tol = support_tol
 
     def fit(self, X: ArrayLike) -> Self:
         """Fit the density estimator to one-dimensional training data.
@@ -305,11 +367,12 @@ class NLCDensity:
         -------
         log_density : ndarray
             Log-densities evaluated at the given data points. When
-            ``method="lc"``, the array has shape (1, n_samples). When
-            ``method="nlc"``, the array has shape
-            (n_successful_V, n_samples), where ``n_successful_V`` is
-            the number of values of ``V`` for which the optimization
-            problems are solved successfully. The rows correspond to
+            ``method="lc"``, the array has shape (n_samples,). When
+            ``method="nlc"``, the array has shape (n_samples,) if a
+            single density is fitted, and (n_successful_V, n_samples)
+            if multiple densities are fitted, where ``n_successful_V``
+            is the number of values of ``V`` for which the density
+            estimators are fitted successfully. The rows correspond to
             the successful values of ``V`` in ascending order. The
             support of the fitted densities is the training sample
             range extended by the half unit of rounding and
@@ -370,4 +433,34 @@ class NLCDensity:
                - log_density_at_knots[:, interval_idx])
         )
 
+        if log_density_at_X.shape[0] == 1:
+            return log_density_at_X[0, :]
         return log_density_at_X
+
+    def score(self, X: ArrayLike) -> Union[np.float64, np.ndarray]:
+        """Compute the log-likelihood of the given data.
+
+        Parameters
+        ----------
+        X : array-like of shape (n_samples,)
+            Samples on which the log-likelihood is computed.
+
+        Returns
+        -------
+        log_likelihood : np.float64 or ndarray
+            Log-likelihoods of the data under the fitted densities. When
+            ``method="lc"``, a scalar (np.float64) is returned. When
+            ``method="nlc"``, a scalar is returned if a single density
+            is fitted, and an ndarray of shape (n_successful_V,) is
+            returned if multiple densities are fitted, where
+            ``n_successful_V`` is the number of values of ``V`` for
+            which the density estimators are fitted successfully. The
+            entries correspond to the successful values of ``V`` in
+            ascending order.
+        """
+        log_density = self.score_samples(X)
+
+        return (
+            np.sum(log_density) if log_density.ndim == 1
+            else np.sum(log_density, axis=1)
+        )

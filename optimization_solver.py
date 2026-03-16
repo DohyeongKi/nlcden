@@ -153,49 +153,70 @@ def solve_cvx_problem(
 
     # Solve the CVXPY optimization problem for each value of V
     if verbose:
-        print(
-            "Start solving the optimization problems using CVXPY and solvers: "
-            f"{solver_list}."
-        )
+        print("Start solving the optimization problems using CVXPY and")
+        print(f"  solvers: {solver_list}.")
     
     for V_idx, V_val in enumerate(V_list):
         if method == "nlc":
             V_param.value = V_val
 
         if verbose:
-            print(f"Start solving the optimization problem for V = {V_val}.")
+            if method == "nlc":
+                print(
+                    f"Start solving the optimization problem for V = {V_val}."
+                )
+            else:
+                print("Start solving the optimization problem.")
         try:
             prob.solve(
                 solver_path=solver_list, warm_start=(warm_start and V_idx > 0),
                 verbose=False
             )
         except Exception as exc:
-            print(f"Optimization failed for V = {V_val} with error: {exc}")
+            if method == "nlc":
+                print(f"Optimization failed for V = {V_val} with error: {exc}")
+            else:
+                print(f"Optimization failed with error: {exc}")
 
             # Do not try larger values of V if the current solve fails
-            print(f"Values of V larger than {V_val} will not be tried.")
+            if method == "nlc":
+                print(f"Values of V larger than {V_val} will not be tried.")
             n_successful_V = V_idx
             break 
 
         if prob.status not in (cp.OPTIMAL, cp.OPTIMAL_INACCURATE):
-            print(f"Optimization status for V = {V_val}: {prob.status}.")
+            if method == "nlc":
+                print(f"Optimization status for V = {V_val}: {prob.status}.")
+            else:
+                print(f"Optimization status: {prob.status}.")
 
             # Stop if the current status is neither OPTIMAL nor
             # OPTIMAL_INACCURATE
-            print(f"Values of V larger than {V_val} will not be tried.")
+            if method == "nlc":
+                print(f"Values of V larger than {V_val} will not be tried.")
             n_successful_V = V_idx
             break
             
         if verbose:
-            print(
-                f"Optimization completed for V = {V_val} with "
-                f"status {prob.status!r}."
-            )
+            if method == "nlc":
+                print(
+                    f"Optimization completed for V = {V_val} with "
+                    f"status {prob.status!r}."
+                )
+            else:
+                print(
+                    f"Optimization completed with status {prob.status!r}."
+                )
 
         opt_log_density[V_idx, :] = log_density.value
 
     if n_successful_V == 0:
-        raise RuntimeError("Optimization failed for the smallest value of V.")
+        if method == "nlc":
+            raise RuntimeError(
+                "Optimization failed for the smallest value of V."
+            )
+        else:
+            raise RuntimeError("Optimization failed.")
 
     successful_V = (None if method == "lc" else V_list[:n_successful_V])
 
