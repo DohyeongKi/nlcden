@@ -7,6 +7,7 @@ from optimization_solver import solve_cvx_problem
 
 """
 Todo:
+    - Treat "lc" as a special case of "nlc" with V = 0.
     - Default V values: 
         * Specify the number of V values instead.
         * How to determine minimal and maximal V?
@@ -433,9 +434,10 @@ class NLCDensity:
                - log_density_at_knots[:, interval_idx])
         )
 
-        if log_density_at_X.shape[0] == 1:
-            return log_density_at_X[0, :]
-        return log_density_at_X
+        return (
+            log_density_at_X if log_density_at_X.shape[0] > 1
+            else log_density_at_X[0, :]
+        )
 
     def score(self, X: ArrayLike) -> Union[np.float64, np.ndarray]:
         """Compute the log-likelihood of the given data.

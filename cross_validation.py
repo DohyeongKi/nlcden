@@ -1,6 +1,6 @@
 import numpy as np
 import numbers
-from typing import Optional
+from typing import Self, Optional, Union, Sequence
 from numpy.typing import ArrayLike
 from sklearn.model_selection import KFold
 from nlcden import NLCDensity
@@ -50,17 +50,20 @@ def cross_validate(estimator: NLCDensity, X: ArrayLike,
     scores : dict
         Dictionary with the following keys:
 
-        - "test_score" : np.float64 or ndarray
-            Average test log-likelihoods over folds, computed only over
-            those test samples that lie inside the support of the
+        - "test_score" : ndarray
+            Average test log-likelihoods for each cv split, computed
+            only over test samples that lie inside the support of the
             density fitted on the corresponding training set. When
-            ``method="lc"``, a scalar (np.float64) is returned. When
-            ``method="nlc"``, a scalar is returned if a single density
-            is fitted, and an ndarray of shape (n_V,) is returned if
-            multiple densities are fitted, where ``n_V`` is the number
-            of unique values of ``V`` given to the estimator. The 
-            entries correspond to the unique values of ``V`` in 
-            ascending order.
+            ``method="lc"``, the array has shape (cv,). When
+            ``method="nlc"``, the array has shape (cv,) if a single
+            ``V`` is given, and (n_V, cv) if multiple ``V`` are given,
+            where ``n_V`` is the number of unique values of ``V``. The
+            rows correspond to unique ``V`` in ascending order.
+
+        - "V" : np.float64 or ndarray
+            Unique values of ``V`` given to the estimator, in ascending
+            order. Scalar when a single ``V`` is given. Only present
+            when ``method="nlc"``.
 
         - "indices" : dict
             "train" and "test": tuples of length ``cv``, where each
@@ -97,18 +100,16 @@ def cross_validate(estimator: NLCDensity, X: ArrayLike,
     kf = KFold(n_splits=cv, shuffle=True, random_state=random_state)
 
     train_test_indices = {"train": [], "test": []}
-    cv_test_scores = (
-        np.full((1, cv), -np.inf, dtype=np.float64)
-        if estimator.method == "lc" or isinstance(estimator.V, numbers.Real)
-        else np.full((len(set(estimator.V)), cv), -np.inf, dtype=np.float64)
-    )  # Average test log-likelihoods
 
-    if verbose:
+    if estimator.method == "lc":
+        V_list = [None]
+    else:
         V_list = (
-            [None] if (estimator.method == "lc" 
-                       or isinstance(estimator.V, numbers.Real))
-            else sorted(set(estimator.V))
+            [float(estimator.V)] if isinstance(estimator.V, numbers.Real)
+            else sorted(set(float(v) for v in estimator.V))
         )
+
+    cv_test_scores = np.full((len(V_list), cv), np.nan, dtype=np.float64)
 
     for split_idx, (train, test) in enumerate(kf.split(X)):
         if verbose: 
@@ -150,19 +151,23 @@ def cross_validate(estimator: NLCDensity, X: ArrayLike,
             else:   
                 for V_idx in range(len(V_list)):
                     print(
-                        f"[CV {split_idx + 1}/{cv}] END ....... V = "
-                        f"{V_list[V_idx]:-5.1f}, avg log-likelihood = "
+                        f"[CV {split_idx + 1}/{cv}] END ...... V = "
+                        f"{V_list[V_idx]:-6.2f}, avg log-likelihood = "
                         f"{float(cv_test_scores[V_idx, split_idx]):-8.4f} ..."
                     )
     
     scores = {}
+    if estimator.method == "nlc":
+        V_array = np.asarray(V_list)
+        scores["V"] = (V_array if V_array.size > 1 else V_array[0])
+
     scores["indices"] = {}
     scores["indices"]["train"] = tuple(train_test_indices["train"])
     scores["indices"]["test"] = tuple(train_test_indices["test"])
 
-    test_score = np.nanmean(cv_test_scores, axis=1)
-    if test_score.size == 1:
-        scores["test_score"] = test_score[0]
-    else:
-        scores["test_score"] = test_score
+    scores["test_score"] = (
+        cv_test_scores if cv_test_scores.shape[0] > 1
+        else cv_test_scores[0, :]
+    )
+
     return scores

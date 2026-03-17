@@ -142,10 +142,10 @@ def solve_cvx_problem(
     if method == "lc":
         V_list = [None]
     else:  # method == "nlc"
-        V_list = sorted(set(
-            [float(V)] if isinstance(V, numbers.Real) 
-            else [float(v) for v in V]
-        ))
+        V_list = (
+            [float(V)] if isinstance(V, numbers.Real)
+            else sorted(set(float(v) for v in V))
+        )
 
     # Pre-allocate storage for the optimal log-density values
     opt_log_density = np.empty((len(V_list), knots.size), dtype=np.float64)
