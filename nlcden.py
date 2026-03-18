@@ -7,7 +7,7 @@ from optimization_solver import solve_cvx_problem
 
 """
 Todo:
-    - Treat "lc" as a special case of "nlc" with V = 0.
+    - Treat "lc" as a special case of "nlc" with V = 0?
     - Default V values: 
         * Specify the number of V values instead.
         * How to determine minimal and maximal V?
@@ -30,14 +30,14 @@ class NLCDensity:
 
     round_digits : int or None, default=3
         Number of decimal digits to which the training samples are
-        rounded before fitting the estimator. If None, no rounding is
-        performed.
+        rounded before fitting the estimator. If ``None``, no rounding
+        is performed.
 
     solver : str, sequence of str, or None, default=None
         Solver(s) used for the CVXPY optimization. If a sequence is
-        given, solvers are tried in order until one succeeds. If None, a
-        default list is used (MOSEK -> CLARABEL -> SCS if MOSEK is
-        available, otherwise CLARABEL -> SCS).
+        given, solvers are tried in order until one succeeds. If
+        ``None``, a default list is used (``MOSEK -> CLARABEL -> SCS``
+        if ``MOSEK`` is available, otherwise ``CLARABEL -> SCS``).
 
     warm_start : bool, default=True
         Whether to warm-start repeated solves of the CVXPY optimization
@@ -68,16 +68,16 @@ class NLCDensity:
 
     knots_ : ndarray
         Knot locations of the piecewise linear log-density estimator.
-        Array of shape (2 * n_unique_samples - 1,) when
-        ``method="nlc"``, or (n_unique_samples,) when ``method="lc"``,
-        where ``n_unique_samples`` is the number of unique samples in
-        the training data.
+        Array of shape ``(2 * n_unique_samples - 1,)`` when
+        ``method="nlc"``, or ``(n_unique_samples,)`` when
+        ``method="lc"``, where ``n_unique_samples`` is the number of
+        unique samples in the training data.
 
     log_density_ : ndarray
         Optimal log-density values at the knots. When ``method="lc"``,
-        the array has shape (1, knots.size). When ``method="nlc"``, the
-        array has shape (n_successful_V, knots.size), where
-        ``n_successful_V`` is the number of values of ``V`` for which 
+        the array has shape ``(1, knots.size)``. When ``method="nlc"``,
+        the array has shape ``(n_successful_V, knots.size)``, where
+        ``n_successful_V`` is the number of values of ``V`` for which
         the optimization problems are solved successfully. The rows
         correspond to the successful values of ``V`` in ascending order.
         Values of ``V`` larger than the first value for which
@@ -88,16 +88,16 @@ class NLCDensity:
         ``V`` for which the optimization problems are solved
         successfully, in ascending order. The entries correspond
         one-to-one to the rows of ``log_density_``. When
-        ``method="lc"``, this attribute is None.
+        ``method="lc"``, this attribute is ``None``.
     """
 
-    def __init__(self, method: str = "nlc",
-                 V: Union[float, Sequence[float]] = 1.0,
-                 round_digits: Optional[int] = 3,
-                 solver: Optional[Union[str, Sequence[str]]] = None,
-                 warm_start: bool = True, verbose: bool = False,
-                 integral_tol: float = 1e-4, 
-                 support_tol: float = 1e-10) -> None:
+    def __init__(
+        self, method: str = "nlc", V: Union[float, Sequence[float]] = 1.0,
+        round_digits: Optional[int] = 3,
+        solver: Optional[Union[str, Sequence[str]]] = None,
+        warm_start: bool = True, verbose: bool = False,
+        integral_tol: float = 1e-4, support_tol: float = 1e-10
+    ) -> None:
         self.method = method
         self.V = V
         self.round_digits = round_digits
@@ -368,9 +368,9 @@ class NLCDensity:
         -------
         log_density : ndarray
             Log-densities evaluated at the given data points. When
-            ``method="lc"``, the array has shape (n_samples,). When
-            ``method="nlc"``, the array has shape (n_samples,) if a
-            single density is fitted, and (n_successful_V, n_samples)
+            ``method="lc"``, the array has shape ``(n_samples,)``. When
+            ``method="nlc"``, the array has shape ``(n_samples,)`` if a
+            single density is fitted, and ``(n_successful_V, n_samples)``
             if multiple densities are fitted, where ``n_successful_V``
             is the number of values of ``V`` for which the density
             estimators are fitted successfully. The rows correspond to
@@ -378,7 +378,7 @@ class NLCDensity:
             support of the fitted densities is the training sample
             range extended by the half unit of rounding and
             ``support_tol`` on both sides. Points outside this support
-            are assigned -np.inf.
+            are assigned ``-np.inf``.
         """
         if not getattr(self, "is_fitted_", False):
             raise RuntimeError(
@@ -451,18 +451,17 @@ class NLCDensity:
         -------
         log_likelihood : float or ndarray
             Log-likelihoods of the data under the fitted densities. When
-            ``method="lc"``, a scalar is returned. When 
-            ``method="nlc"``, a scalar is returned if a single density
-            is fitted, and an ndarray of shape (n_successful_V,) is
-            returned if multiple densities are fitted, where
-            ``n_successful_V`` is the number of values of ``V`` for
-            which the density estimators are fitted successfully. The
-            entries correspond to the successful values of ``V`` in
-            ascending order.
+            ``method="lc"``, a scalar is returned. When ``method="nlc"``,
+            a scalar is returned if a single density is fitted, and an
+            array of shape ``(n_successful_V,)`` is returned if multiple
+            densities are fitted, where ``n_successful_V`` is the number
+            of values of ``V`` for which the density estimators are
+            fitted successfully. The entries correspond to the
+            successful values of ``V`` in ascending order.
         """
         log_density = self.score_samples(X)
 
         return (
-            np.sum(log_density) if log_density.ndim == 1
+            float(np.sum(log_density)) if log_density.ndim == 1
             else np.sum(log_density, axis=1)
         )

@@ -20,8 +20,9 @@ def solve_cvx_problem(
         Empirical relative frequencies of the unique sample values.
 
     method : {"nlc", "lc"}
-        Method used for density estimation: "nlc" for nearly log-concave
-        density estimation and "lc" for log-concave density estimation.
+        Method used for density estimation: ``"nlc"`` for nearly
+        log-concave density estimation and ``"lc"`` for log-concave
+        density estimation.
 
     V : float, sequence of floats
         Upper bound(s) on the deviation from log-concavity. Required
@@ -31,9 +32,9 @@ def solve_cvx_problem(
 
     solver : str, sequence of str, or None
         Solver(s) used for the CVXPY optimization. If a sequence is
-        given, solvers are tried in order until one succeeds. If None, a
-        default list is used (MOSEK -> CLARABEL -> SCS if MOSEK is 
-        available, otherwise CLARABEL -> SCS).
+        given, solvers are tried in order until one succeeds. If
+        ``None``, a default list is used (``MOSEK -> CLARABEL -> SCS``
+        if ``MOSEK`` is available, otherwise ``CLARABEL -> SCS``).
 
     warm_start : bool
         Whether to warm-start repeated solves of the CVXPY optimization
@@ -47,13 +48,13 @@ def solve_cvx_problem(
     -------
     knots : ndarray
         Knot locations of the piecewise linear log-density. Array of
-        shape (2 * n_unique_samples - 1,) when ``method="nlc"``, or
-        (n_unique_samples,) when ``method="lc"``.
+        shape ``(2 * n_unique_samples - 1,)`` when ``method="nlc"``, or
+        ``(n_unique_samples,)`` when ``method="lc"``.
 
     log_density : ndarray
         Optimal log-density values at the knots. When ``method="lc"``,
-        the array has shape (1, knots.size). When ``method="nlc"``, the
-        array has shape (n_successful_V, knots.size), where
+        the array has shape ``(1, knots.size)``. When ``method="nlc"``,
+        the array has shape ``(n_successful_V, knots.size)``, where
         ``n_successful_V`` is the number of successful solves of the
         optimization problem. The rows correspond to the successful
         values of ``V`` in ascending order. Values of ``V`` larger than
@@ -62,7 +63,7 @@ def solve_cvx_problem(
     successful_V : list of floats or None
         When ``method="nlc"``, this contains the values of ``V`` for
         which the optimization problems are solved successfully, in
-        ascending order. When ``method="lc"``, this is None.
+        ascending order. When ``method="lc"``, this is ``None``.
     """
     # Construct knots for the piecewise linear log-density estimator.
     # For the nearly log-concave density estimator, knots include both
