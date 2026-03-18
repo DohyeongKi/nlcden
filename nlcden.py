@@ -44,7 +44,7 @@ class NLCDensity:
         problem. Used only when ``method="nlc"`` and multiple values of
         ``V`` are supplied.
 
-    verbose : bool, default=True
+    verbose : bool, default=False
         Whether to print optimization progress messages during fitting.
 
     integral_tol : float, default=1e-4
@@ -95,7 +95,7 @@ class NLCDensity:
                  V: Union[float, Sequence[float]] = 1.0,
                  round_digits: Optional[int] = 3,
                  solver: Optional[Union[str, Sequence[str]]] = None,
-                 warm_start: bool = True, verbose: bool = True,
+                 warm_start: bool = True, verbose: bool = False,
                  integral_tol: float = 1e-4, 
                  support_tol: float = 1e-10) -> None:
         self.method = method
@@ -439,7 +439,7 @@ class NLCDensity:
             else log_density_at_X[0, :]
         )
 
-    def score(self, X: ArrayLike) -> Union[np.float64, np.ndarray]:
+    def score(self, X: ArrayLike) -> Union[float, np.ndarray]:
         """Compute the log-likelihood of the given data.
 
         Parameters
@@ -449,9 +449,9 @@ class NLCDensity:
 
         Returns
         -------
-        log_likelihood : np.float64 or ndarray
+        log_likelihood : float or ndarray
             Log-likelihoods of the data under the fitted densities. When
-            ``method="lc"``, a scalar (np.float64) is returned. When
+            ``method="lc"``, a scalar is returned. When 
             ``method="nlc"``, a scalar is returned if a single density
             is fitted, and an ndarray of shape (n_successful_V,) is
             returned if multiple densities are fitted, where

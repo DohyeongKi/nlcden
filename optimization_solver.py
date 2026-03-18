@@ -163,7 +163,8 @@ def solve_cvx_problem(
         if verbose:
             if method == "nlc":
                 print(
-                    f"Start solving the optimization problem for V = {V_val}."
+                    f"Start solving the optimization problem for "
+                    f"V = {V_val:-6.2f}."
                 )
             else:
                 print("Start solving the optimization problem.")
@@ -174,33 +175,43 @@ def solve_cvx_problem(
             )
         except Exception as exc:
             if method == "nlc":
-                print(f"Optimization failed for V = {V_val} with error: {exc}")
+                print(
+                    f"Optimization failed for V = {V_val:-6.2f} with "
+                    f"error: {exc}"
+                )
             else:
                 print(f"Optimization failed with error: {exc}")
 
             # Do not try larger values of V if the current solve fails
             if method == "nlc":
-                print(f"Values of V larger than {V_val} will not be tried.")
+                print(
+                    f"Values of V larger than {V_val:-6.2f} will not be tried."
+                )
             n_successful_V = V_idx
             break 
 
         if prob.status not in (cp.OPTIMAL, cp.OPTIMAL_INACCURATE):
             if method == "nlc":
-                print(f"Optimization status for V = {V_val}: {prob.status}.")
+                print(
+                    f"Optimization status for V = {V_val:-6.2f}: "
+                    f"{prob.status}."
+                )
             else:
                 print(f"Optimization status: {prob.status}.")
 
             # Stop if the current status is neither OPTIMAL nor
             # OPTIMAL_INACCURATE
             if method == "nlc":
-                print(f"Values of V larger than {V_val} will not be tried.")
+                print(
+                    f"Values of V larger than {V_val:-6.2f} will not be tried."
+                )
             n_successful_V = V_idx
             break
             
         if verbose:
             if method == "nlc":
                 print(
-                    f"Optimization completed for V = {V_val} with "
+                    f"Optimization completed for V = {V_val:-6.2f} with "
                     f"status {prob.status!r}."
                 )
             else:
