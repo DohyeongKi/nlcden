@@ -4,7 +4,7 @@ from typing import Self, Optional, Union, Sequence, List
 from numpy.typing import ArrayLike
 from sklearn.model_selection import KFold
 from joblib import Parallel, delayed
-from nlcden import NLCDensity
+from .nlcden import NLCDensity
 
 def cross_validate(
     estimator: NLCDensity, X: ArrayLike, cv: int = 5,

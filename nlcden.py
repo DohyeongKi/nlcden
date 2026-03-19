@@ -3,7 +3,7 @@ import cvxpy as cp
 import numbers
 from typing import Self, Optional, Union, Sequence
 from numpy.typing import ArrayLike
-from optimization_solver import solve_cvx_problem
+from .optimization_solver import solve_cvx_problem
 
 """
 Todo:
