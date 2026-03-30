@@ -59,17 +59,17 @@ def cross_validate(
             Average test log-likelihoods for each cv split, computed
             only over test samples that lie inside the support of the
             density fitted on the corresponding training set. When
-            ``method="lc"``, the array has shape ``(cv,)``. When
-            ``method="nlc"``, the array has shape ``(cv,)`` if a single
-            ``V`` is given, and ``(n_V, cv)`` if multiple ``V`` are
-            given, where ``n_V`` is the number of unique values of
-            ``V``. The rows correspond to the unique values of ``V``
-            in ascending order.
+            ``method == "lc"``, the array has shape ``(cv,)``. When
+            ``method in ("nlc", "tv")``, the array has shape ``(cv,)``
+            if a single ``V`` is given, and ``(n_V, cv)`` if multiple
+            ``V`` are given, where ``n_V`` is the number of unique
+            values of ``V``. The rows correspond to the unique values of
+            ``V`` in ascending order.
 
         - "V" : float or ndarray
             Unique values of ``V`` given to the estimator, in ascending
             order. Scalar when a single ``V`` is given. Only present
-            when ``method="nlc"``.
+            when ``method in ("nlc", "tv")``.
 
         - "indices" : dict
             "train" and "test": tuples of length ``cv``, where each
@@ -108,14 +108,13 @@ def cross_validate(
             raise TypeError(
                 f"Invalid n_jobs: {n_jobs!r}. Must be an integer or None."
             )
-
-    if estimator.method == "lc":
-        V_list = [None]
-    else:
+    if estimator.method in ("nlc", "tv"):
         V_list = (
             [float(estimator.V)] if isinstance(estimator.V, numbers.Real)
             else sorted(set(float(v) for v in estimator.V))
         )
+    else: # estimator.method == "lc"
+        V_list = [None]
     n_unique_V = len(V_list)
 
     estimator_params = estimator.get_params()
@@ -147,7 +146,7 @@ def cross_validate(
         cv_test_scores = np.column_stack(evaluation_results)
 
     scores = {}
-    if estimator.method == "nlc":
+    if estimator.method in ("nlc", "tv"):
         scores["V"] = (np.asarray(V_list) if n_unique_V > 1 else V_list[0])
 
     train_sets, test_sets = zip(*cv_splits)
@@ -196,20 +195,21 @@ def _fit_and_evaluate_split(
 
     V_list : list of floats
         Unique values of ``V`` given to the estimator. Ignored when 
-        ``method="lc"``.
+        ``method == "lc"``.
 
     Returns
     -------
     avg_log_likelihood : ndarray
         Average test log-likelihoods for the current split, one entry
-        per value in ``V_list`` (or a single entry when ``method="lc"``).
-        When ``method="lc"``, the array has shape ``(1,)``. When
-        ``method="nlc"``, the array has shape ``(n_unique_V,)``, where
-        ``n_unique_V`` is the number of unique values of ``V``. All
-        entries become ``np.nan`` if all test samples are outside the
-        support of the density fitted on the training set. The entries
-        corresponding to the values of ``V`` for which the density
-        estimator cannot be fitted successfully are set to ``np.nan``.
+        per value in ``V_list`` (or a single entry when
+        ``method == "lc"``). When ``method == "lc"``, the array has
+        shape ``(1,)``. When ``method in ("nlc", "tv")``, the array has
+        shape ``(n_unique_V,)``, where ``n_unique_V`` is the number of
+        unique values of ``V``. All entries become ``np.nan`` if all
+        test samples are outside the support of the density fitted on
+        the training set. The entries corresponding to the values of
+        ``V`` for which the density estimator cannot be fitted
+        successfully are set to ``np.nan``.
     """
     if verbose:
         print(
@@ -241,18 +241,18 @@ def _fit_and_evaluate_split(
         avg_log_likelihood = padded
 
     if verbose:
-        if estimator_params["method"] == "lc":
-            print(
-                f"[CV {split_idx + 1}/{cv}] END .................. "
-                f"avg log-likelihood = {avg_log_likelihood[0]:-8.4f} ..."
-            )
-        else:
+        if estimator_params["method"] in ("nlc", "tv"):
             for V_idx in range(n_unique_V):
                 print(
                     f"[CV {split_idx + 1}/{cv}] END ...... V = "
                     f"{V_list[V_idx]:-6.2f}, avg log-likelihood = "
                     f"{avg_log_likelihood[V_idx]:-8.4f} ..."
                 )
+        else: # estimator_params["method"] == "lc"
+            print(
+                f"[CV {split_idx + 1}/{cv}] END .................. "
+                f"avg log-likelihood = {avg_log_likelihood[0]:-8.4f} ..."
+            )
 
     return avg_log_likelihood
 
@@ -356,7 +356,8 @@ class ParameterSearchCV:
                 "Estimator method is set to 'lc'. Overriding it to 'nlc' for "
                 "parameter search over V."
             )
-        self.estimator.set_params(method="nlc", V=self.V)
+            self.estimator.set_params(method="nlc")
+        self.estimator.set_params(V=self.V)
 
         if self.verbose:
             n_unique_V = (

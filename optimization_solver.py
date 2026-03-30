@@ -19,16 +19,17 @@ def solve_cvx_problem(
     sample_freqs : ndarray of shape (n_unique_samples,)
         Empirical relative frequencies of the unique sample values.
 
-    method : {"nlc", "lc"}
+    method : {"nlc", "lc", "tv"}
         Method used for density estimation: ``"nlc"`` for nearly
-        log-concave density estimation and ``"lc"`` for log-concave
-        density estimation.
+        log-concave density estimation, ``"lc"`` for log-concave
+        density estimation, and ``"tv"`` for density estimation by
+        total variation regularization.
 
     V : float, sequence of floats
         Upper bound(s) on the deviation from log-concavity. Required
-        when ``method="nlc"`` and ignored when ``method="lc"``. If a
-        sequence is given, the problems are solved in ascending order
-        of ``V``.
+        when ``method in ("nlc", "tv")`` and ignored when
+        ``method == "lc"``. If a sequence is given, the problems are
+        solved in ascending order of ``V``.
 
     solver : str, sequence of str, or None
         Solver(s) used for the CVXPY optimization. If a sequence is
@@ -38,8 +39,8 @@ def solve_cvx_problem(
 
     warm_start : bool
         Whether to warm-start repeated solves of the CVXPY optimization
-        problem. Used only when ``method="nlc"`` and multiple values of
-        ``V`` are supplied.
+        problem. Used only when ``method in ("nlc", "tv")`` and multiple
+        values of ``V`` are supplied.
 
     verbose : bool
         Whether to print optimization progress messages.
@@ -48,36 +49,40 @@ def solve_cvx_problem(
     -------
     knots : ndarray
         Knot locations of the piecewise linear log-density. Array of
-        shape ``(2 * n_unique_samples - 1,)`` when ``method="nlc"``, or
-        ``(n_unique_samples,)`` when ``method="lc"``.
+        shape ``(2 * n_unique_samples - 1,)`` when
+        ``method in ("nlc", "tv")``, or ``(n_unique_samples,)`` when
+        ``method == "lc"``.
 
     log_density : ndarray
-        Optimal log-density values at the knots. When ``method="lc"``,
-        the array has shape ``(1, knots.size)``. When ``method="nlc"``,
-        the array has shape ``(n_successful_V, knots.size)``, where
-        ``n_successful_V`` is the number of successful solves of the
-        optimization problem. The rows correspond to the successful
-        values of ``V`` in ascending order. Values of ``V`` larger than
-        the first value for which optimization fails are not tried.
+        Optimal log-density values at the knots. When
+        ``method == "lc"``, the array has shape ``(1, knots.size)``.
+        When ``method in ("nlc", "tv")``, the array has shape
+        ``(n_successful_V, knots.size)``, where ``n_successful_V`` is
+        the number of successful solves of the optimization problem. The
+        rows correspond to the successful values of ``V`` in ascending
+        order. Values of ``V`` larger than the first value for which
+        optimization fails are not tried.
 
     successful_V : list of floats or None
-        When ``method="nlc"``, this contains the values of ``V`` for
-        which the optimization problems are solved successfully, in
-        ascending order. When ``method="lc"``, this is ``None``.
+        When ``method in ("nlc", "tv")``, this contains the values of
+        ``V`` for which the optimization problems are solved
+        successfully, in ascending order. When ``method == "lc"``, this
+        is ``None``.
     """
     # Construct knots for the piecewise linear log-density estimator.
-    # For the nearly log-concave density estimator, knots include both
+    # For the nearly log-concave density estimator and the density
+    # estimator by total variation regularization, knots include both
     # sample locations and midpoints between adjacent sample locations.
     # For the log-concave density estimator, the knots are just the
     # unique samples.
     n_unique_samples = X_unique.size
 
-    if method == "nlc":
+    if method in ("nlc", "tv"):
         knots = np.empty(2 * n_unique_samples - 1, dtype=np.float64)
         knots[::2] = X_unique
         knots[1::2] = 0.5 * (X_unique[:-1] + X_unique[1:])
         sample_idx = slice(None, None, 2)
-    else:
+    else: # method == "lc"
         knots = X_unique
         sample_idx = slice(None)
 
@@ -110,7 +115,17 @@ def solve_cvx_problem(
             log_density_slope_deltas[1::2] <= 0,
             cp.sum(log_density_slope_deltas[::2]) <= 2.0 * V_param,
         ]
-    else:
+    elif method == "tv":
+        V_param = cp.Parameter(nonneg=True)
+        constraints = [
+            log_density_slope_deltas[::2] >= 0,
+            log_density_slope_deltas[1::2] <= 0,
+            (
+                cp.sum(log_density_slope_deltas[::2])
+                - cp.sum(log_density_slope_deltas[1::2])
+            ) <= 2.0 * V_param,
+        ]
+    else: # method == "lc"
         constraints = [log_density_slope_deltas <= 0]
 
     # Define the objective terms for the CVXPY optimization problem
@@ -140,13 +155,13 @@ def solve_cvx_problem(
         )
 
     # Sort the values of V in ascending order
-    if method == "lc":
-        V_list = [None]
-    else:  # method == "nlc"
+    if method in ("nlc", "tv"):
         V_list = (
             [float(V)] if isinstance(V, numbers.Real)
             else sorted(set(float(v) for v in V))
         )
+    else: # method == "lc"
+        V_list = [None]
 
     # Pre-allocate storage for the optimal log-density values
     opt_log_density = np.empty((len(V_list), knots.size), dtype=np.float64)
@@ -158,16 +173,16 @@ def solve_cvx_problem(
         print(f"  solvers: {solver_list}.")
     
     for V_idx, V_val in enumerate(V_list):
-        if method == "nlc":
+        if method in ("nlc", "tv"):
             V_param.value = V_val
 
         if verbose:
-            if method == "nlc":
+            if method in ("nlc", "tv"):
                 print(
                     f"Start solving the optimization problem for "
                     f"V = {V_val:-6.2f}."
                 )
-            else:
+            else: # method == "lc"
                 print("Start solving the optimization problem.")
         try:
             prob.solve(
@@ -175,16 +190,16 @@ def solve_cvx_problem(
                 verbose=False
             )
         except Exception as exc:
-            if method == "nlc":
+            if method in ("nlc", "tv"):
                 print(
                     f"Optimization failed for V = {V_val:-6.2f} with "
                     f"error: {exc}"
                 )
-            else:
+            else: # method == "lc"
                 print(f"Optimization failed with error: {exc}")
 
             # Do not try larger values of V if the current solve fails
-            if method == "nlc":
+            if method in ("nlc", "tv"):
                 print(
                     f"Values of V larger than {V_val:-6.2f} will not be tried."
                 )
@@ -192,17 +207,17 @@ def solve_cvx_problem(
             break 
 
         if prob.status not in (cp.OPTIMAL, cp.OPTIMAL_INACCURATE):
-            if method == "nlc":
+            if method in ("nlc", "tv"):
                 print(
                     f"Optimization status for V = {V_val:-6.2f}: "
                     f"{prob.status}."
                 )
-            else:
+            else: # method == "lc"
                 print(f"Optimization status: {prob.status}.")
 
             # Stop if the current status is neither OPTIMAL nor
             # OPTIMAL_INACCURATE
-            if method == "nlc":
+            if method in ("nlc", "tv"):
                 print(
                     f"Values of V larger than {V_val:-6.2f} will not be tried."
                 )
@@ -210,12 +225,12 @@ def solve_cvx_problem(
             break
             
         if verbose:
-            if method == "nlc":
+            if method in ("nlc", "tv"):
                 print(
                     f"Optimization completed for V = {V_val:-6.2f} with "
                     f"status {prob.status!r}."
                 )
-            else:
+            else: # method == "lc"
                 print(
                     f"Optimization completed with status {prob.status!r}."
                 )
@@ -223,14 +238,16 @@ def solve_cvx_problem(
         opt_log_density[V_idx, :] = log_density.value
 
     if n_successful_V == 0:
-        if method == "nlc":
+        if method in ("nlc", "tv"):
             raise RuntimeError(
                 "Optimization failed for the smallest value of V."
             )
-        else:
+        else: # method == "lc"
             raise RuntimeError("Optimization failed.")
 
-    successful_V = (None if method == "lc" else V_list[:n_successful_V])
+    successful_V = (
+        V_list[:n_successful_V] if method in ("nlc", "tv") else None
+    )
 
     return (
         knots, opt_log_density[:n_successful_V, :], successful_V 

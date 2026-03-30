@@ -5,28 +5,21 @@ from typing import Self, Optional, Union, Sequence
 from numpy.typing import ArrayLike
 from .optimization_solver import solve_cvx_problem
 
-"""
-Todo:
-    - Treat "lc" as a special case of "nlc" with V = 0?
-    - Default V values: 
-        * Specify the number of V values instead.
-        * How to determine minimal and maximal V?
-        * Equally spaced on the log-scale?
-"""
-
 class NLCDensity:
     """
     Parameters
     ----------
-    method : {"nlc", "lc"}, default="nlc"
+    method : {"nlc", "lc", "tv"}, default="nlc"
         Method used for density estimation.
 
         - "nlc": nearly log-concave density estimation.
         - "lc": log-concave density estimation.
+        - "tv": density estimation by total variation regularization
+                (Koenker and Mizera (2007)).
 
     V : float, sequence of floats, default=1.0
         Upper bound(s) on the deviation from log-concavity. Ignored
-        when ``method="lc"``.
+        when ``method == "lc"``.
 
     round_digits : int or None, default=3
         Number of decimal digits to which the training samples are
@@ -41,8 +34,8 @@ class NLCDensity:
 
     warm_start : bool, default=True
         Whether to warm-start repeated solves of the CVXPY optimization
-        problem. Used only when ``method="nlc"`` and multiple values of
-        ``V`` are supplied.
+        problem. Used only when ``method in ("nlc", "tv")`` and multiple
+        values of ``V`` are supplied.
 
     verbose : bool, default=False
         Whether to print optimization progress messages during fitting.
@@ -69,26 +62,27 @@ class NLCDensity:
     knots_ : ndarray
         Knot locations of the piecewise linear log-density estimator.
         Array of shape ``(2 * n_unique_samples - 1,)`` when
-        ``method="nlc"``, or ``(n_unique_samples,)`` when
-        ``method="lc"``, where ``n_unique_samples`` is the number of
+        ``method in ("nlc", "tv")``, or ``(n_unique_samples,)`` when
+        ``method == "lc"``, where ``n_unique_samples`` is the number of
         unique samples in the training data.
 
     log_density_ : ndarray
-        Optimal log-density values at the knots. When ``method="lc"``,
-        the array has shape ``(1, knots.size)``. When ``method="nlc"``,
-        the array has shape ``(n_successful_V, knots.size)``, where
-        ``n_successful_V`` is the number of values of ``V`` for which
-        the optimization problems are solved successfully. The rows
-        correspond to the successful values of ``V`` in ascending order.
-        Values of ``V`` larger than the first value for which
-        optimization fails are not tried.
+        Optimal log-density values at the knots. When
+        ``method == "lc"``, the array has shape ``(1, knots.size)``.
+        When ``method in ("nlc", "tv")``, the array has shape
+        ``(n_successful_V, knots.size)``, where ``n_successful_V`` is
+        the number of values of ``V`` for which the optimization
+        problems are solved successfully. The rows correspond to the
+        successful values of ``V`` in ascending order. Values of ``V``
+        larger than the first value for which optimization fails are not
+        tried.
 
     V_ : list of floats or None
-        When ``method="nlc"``, this attribute contains the values of
-        ``V`` for which the optimization problems are solved
+        When ``method in ("nlc", "tv")``, this attribute contains the
+        values of ``V`` for which the optimization problems are solved
         successfully, in ascending order. The entries correspond
         one-to-one to the rows of ``log_density_``. When
-        ``method="lc"``, this attribute is ``None``.
+        ``method == "lc"``, this attribute is ``None``.
     """
 
     def __init__(
@@ -159,17 +153,17 @@ class NLCDensity:
 
     def _validate_params(self) -> None:
         """Validate types and values of parameters."""
-        if self.method not in ("nlc", "lc"):
+        if self.method not in ("nlc", "lc", "tv"):
             raise ValueError(
-                f"Invalid method: {self.method!r}. Must be either 'nlc' or "
-                "'lc'."
+                f"Invalid method: {self.method!r}. Must be either 'nlc', "
+                "'lc', or 'tv'."
             )
-        if self.method == "nlc":
+        if self.method in ("nlc", "tv"):
             if isinstance(self.V, numbers.Real):
                 if not np.isfinite(self.V) or self.V <= 0:
                     raise ValueError(
                         f"Invalid V: {self.V!r}. Must be a positive finite "
-                        "real number when method = 'nlc'."
+                        "real number when method = 'nlc' or 'tv'."
                     )
             else:
                 try:
@@ -178,20 +172,20 @@ class NLCDensity:
                     raise TypeError(
                         "V must be a positive finite real number or a "
                         "non-empty sequence of positive finite real numbers "
-                        "when method = 'nlc'."
+                        "when method = 'nlc' or 'tv'."
                     ) from exc
 
                 if V_array.ndim != 1 or V_array.size == 0:
                     raise ValueError(
                         "V must be a positive finite real number or a "
                         "non-empty one-dimensional sequence of positive "
-                        "finite real numbers when method = 'nlc'."
+                        "finite real numbers when method = 'nlc' or 'tv'."
                     )
 
                 if not np.all(np.isfinite(V_array)) or np.any(V_array <= 0):
                     raise ValueError(
                         "All values in V must be positive and finite when "
-                        "method = 'nlc'."
+                        "method = 'nlc' or 'tv'."
                     )
 
         if self.round_digits is not None:
@@ -368,17 +362,17 @@ class NLCDensity:
         -------
         log_density : ndarray
             Log-densities evaluated at the given data points. When
-            ``method="lc"``, the array has shape ``(n_samples,)``. When
-            ``method="nlc"``, the array has shape ``(n_samples,)`` if a
-            single density is fitted, and ``(n_successful_V, n_samples)``
-            if multiple densities are fitted, where ``n_successful_V``
-            is the number of values of ``V`` for which the density
-            estimators are fitted successfully. The rows correspond to
-            the successful values of ``V`` in ascending order. The
-            support of the fitted densities is the training sample
-            range extended by the half unit of rounding and
-            ``support_tol`` on both sides. Points outside this support
-            are assigned ``-np.inf``.
+            ``method == "lc"``, the array has shape ``(n_samples,)``.
+            When ``method in ("nlc", "tv")``, the array has shape
+            ``(n_samples,)`` if a single density is fitted, and
+            ``(n_successful_V, n_samples)`` if multiple densities are
+            fitted, where ``n_successful_V`` is the number of values of
+            ``V`` for which the density estimators are fitted
+            successfully. The rows correspond to the successful values
+            of ``V`` in ascending order. The support of the fitted
+            densities is the training sample range extended by the half
+            unit of rounding and ``support_tol`` on both sides. Points
+            outside this support are assigned ``-np.inf``.
         """
         if not getattr(self, "is_fitted_", False):
             raise RuntimeError(
@@ -451,13 +445,14 @@ class NLCDensity:
         -------
         log_likelihood : float or ndarray
             Log-likelihoods of the data under the fitted densities. When
-            ``method="lc"``, a scalar is returned. When ``method="nlc"``,
-            a scalar is returned if a single density is fitted, and an
-            array of shape ``(n_successful_V,)`` is returned if multiple
-            densities are fitted, where ``n_successful_V`` is the number
-            of values of ``V`` for which the density estimators are
-            fitted successfully. The entries correspond to the
-            successful values of ``V`` in ascending order.
+            ``method == "lc"``, a scalar is returned. When
+            ``method in ("nlc", "tv")``, a scalar is returned if a
+            single density is fitted, and an array of shape
+            ``(n_successful_V,)`` is returned if multiple densities are
+            fitted, where ``n_successful_V`` is the number of values of
+            ``V`` for which the density estimators are fitted
+            successfully. The entries correspond to the successful
+            values of ``V`` in ascending order.
         """
         log_density = self.score_samples(X)
 
