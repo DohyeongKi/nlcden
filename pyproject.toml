@@ -1,0 +1,45 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "nlcden"
+version = "0.1.0"
+authors = [
+    { name = "Dohyeong Ki", email = "dohyeong_ki@berkeley.edu"},
+    { name = "Arlene K. H. Kim", email = "arlenent@korea.ac.kr"},
+    { name = "Adityanand Guntuboyina", email = "agun@berkeley.edu"},
+]
+description = "Nearly log-concave density estimation"
+keywords = [
+    "maximum likelihood",
+    "nonparametric",
+    "shape-constrained",
+    "total variation",
+    "univariate",
+]
+readme = "README.md"
+license = "MIT"
+license-files = ["LICEN[CS]E*"]
+requires-python = ">=3.12"
+dependencies = [
+    "numpy",
+    "cvxpy",
+    "scikit-learn",
+    "joblib",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Mathematics",
+]
+
+[project.optional-dependencies]
+mosek = ["mosek"]
+
+[project.urls]
+Repository = "https://github.com/DohyeongKi/nlcden"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/nlcden"]
