@@ -15,9 +15,8 @@ def cross_validate(
 
     This function repeatedly fits the given estimator on K-1 folds of
     the data and evaluates the average test log-likelihood on the
-    remaining fold. When computing the likelihood, only test samples
-    that lie inside the support of the density fitted on the training
-    set are considered.
+    remaining fold using only test samples with finite log-density
+    scores for every successful fit on that split.
 
     Parameters
     ----------
@@ -32,16 +31,16 @@ def cross_validate(
         cross-validation.
 
     cv : int, default=5
-        Number of folds in the K-fold cross-validation. Must be at
-        least ``2``.
+        Number of folds for K-fold cross-validation. Must be at least
+        ``2``.
 
     random_state : int or None, default=None
-        Random seed used for shuffling the samples before splitting
-        them into K folds.
+        Random seed used for shuffling the samples before splitting them
+        into K folds.
 
     verbose : bool, default=False
-        Whether to print per-split progress messages and average
-        test log-likelihoods.
+        Whether to print per-split progress messages and average test
+        log-likelihoods.
 
     n_jobs : int or None, default=None
         Number of jobs to run in parallel when fitting and evaluating
@@ -57,32 +56,30 @@ def cross_validate(
 
         - "test_score" : ndarray
             Average test log-likelihoods for each cv split, computed
-            only over test samples that lie inside the support of the
-            density fitted on the corresponding training set. When
-            ``method == "lc"``, the array has shape ``(cv,)``. When
-            ``method in ("nlc", "tv")``, the array has shape ``(cv,)``
-            if a single ``V`` is given, and ``(n_V, cv)`` if multiple
-            ``V`` are given, where ``n_V`` is the number of unique
-            values of ``V``. The rows correspond to the unique values of
-            ``V`` in ascending order.
+            only over test samples with finite log-density scores for
+            every successful fit on that split. If no test samples meet
+            this condition, the split's scores are ``np.nan``. A
+            candidate that fails to fit on a split also receives
+            ``np.nan`` for that split. For LC, the array has shape
+            ``(cv,)``. For NLC and TV, ``n_unique_V`` is the number of
+            distinct candidate values of ``V``. The array has shape
+            ``(cv,)`` if ``n_unique_V`` is 1 and ``(n_unique_V, cv)``
+            otherwise. The rows follow the distinct values of ``V`` in
+            increasing order.
 
         - "V" : float or ndarray
-            Unique values of ``V`` given to the estimator, in ascending
-            order. Scalar when a single ``V`` is given. Only present
-            when ``method in ("nlc", "tv")``.
+            Unique values of ``V`` given to the estimator, in increasing
+            order. Scalar when there is one unique value. Present only
+            for NLC and TV.
 
         - "indices" : dict
             "train" and "test": tuples of length ``cv``, where each
             element is an array of indices for the training or test set
             of the corresponding split.
     """
-    if not isinstance(estimator, NLCDensity):
-        raise TypeError(
-            f"Invalid estimator: {estimator!r}. Must be a NLCDensity object."
-        )
+    _validate_estimator_type(estimator)
 
     X = np.asarray(X, dtype=np.float64).ravel()
-
     if not np.all(np.isfinite(X)):
         raise ValueError("Data must contain only finite values.")
 
@@ -113,7 +110,7 @@ def cross_validate(
             [float(estimator.V)] if isinstance(estimator.V, numbers.Real)
             else sorted(set(float(v) for v in estimator.V))
         )
-    else: # estimator.method == "lc"
+    else:  # LC
         V_list = [None]
     n_unique_V = len(V_list)
 
@@ -136,11 +133,10 @@ def cross_validate(
     else:  # Parallelization via joblib
         evaluation_results = Parallel(n_jobs=effective_n_jobs)(
             delayed(_fit_and_evaluate_split)(
-                estimator_params, X,
-                cv_splits[split_idx][0], cv_splits[split_idx][1],
+                estimator_params, X, train_indices, test_indices,
                 verbose, split_idx, cv, V_list
             )
-            for split_idx in range(cv)
+            for split_idx, (train_indices, test_indices) in enumerate(cv_splits)
         )
 
         cv_test_scores = np.column_stack(evaluation_results)
@@ -161,6 +157,14 @@ def cross_validate(
     )
 
     return scores
+
+
+def _validate_estimator_type(estimator: object) -> None:
+    if not isinstance(estimator, NLCDensity):
+        raise TypeError(
+            f"Invalid estimator: {estimator!r}. Must be a NLCDensity object."
+        )
+
 
 def _fit_and_evaluate_split(
     estimator_params: dict, X: np.ndarray,
@@ -194,67 +198,106 @@ def _fit_and_evaluate_split(
         Total number of cv splits.
 
     V_list : list of floats
-        Unique values of ``V`` given to the estimator. Ignored when 
-        ``method == "lc"``.
+        Unique values of ``V`` given to the estimator. Ignored for LC.
 
     Returns
     -------
     avg_log_likelihood : ndarray
-        Average test log-likelihoods for the current split, one entry
-        per value in ``V_list`` (or a single entry when
-        ``method == "lc"``). When ``method == "lc"``, the array has
-        shape ``(1,)``. When ``method in ("nlc", "tv")``, the array has
-        shape ``(n_unique_V,)``, where ``n_unique_V`` is the number of
-        unique values of ``V``. All entries become ``np.nan`` if all
-        test samples are outside the support of the density fitted on
-        the training set. The entries corresponding to the values of
-        ``V`` for which the density estimator cannot be fitted
-        successfully are set to ``np.nan``.
+        Average test log-likelihoods for the current split. For LC, the
+        array has shape ``(1,)``. For NLC and TV, the array has shape
+        ``(n_unique_V,)``, with one entry per value in ``V_list``. All
+        entries are ``np.nan`` if no test sample has a finite
+        log-density score for every successful fit. When only some fits
+        succeed, entries for other values of ``V`` are set to
+        ``np.nan``. If no fit succeeds, the error identifies the split.
     """
     if verbose:
-        print(
-            f"[CV {split_idx + 1}/{cv}] START ................................"
-            ".................."
+        split_width = len(str(cv))
+        split_prefix = f"[CV {split_idx + 1:>{split_width}}/{cv}]"
+        if estimator_params["method"] in ("nlc", "tv"):
+            V_labels = [repr(V) for V in V_list]
+            V_width = max(map(len, V_labels))
+            end_prefixes = [
+                f"{split_prefix} END ...... V = {label:>{V_width}}, "
+                for label in V_labels
+            ]
+        else:
+            end_prefixes = [f"{split_prefix} END .................. "]
+
+        score_label = "avg log-likelihood = "
+        # Four decimals in scientific notation fit any float64 score
+        score_width = 12
+        end_suffix = " ..."
+        line_width = (
+            len(end_prefixes[0]) + len(score_label) + score_width
+            + len(end_suffix)
         )
+        print(f"{split_prefix} START ".ljust(line_width, "."))
 
     n_unique_V = len(V_list)
 
-    estimator = NLCDensity(**estimator_params)
-    estimator.fit(X[train_indices])
+    try:
+        estimator = NLCDensity(**estimator_params)
+        estimator.fit(X[train_indices])
+    except (TypeError, ValueError, RuntimeError, ArithmeticError) as exc:
+        raise type(exc)(
+            f"In split {split_idx + 1}, fitting the training samples failed. "
+            f"{exc}"
+        ) from exc
 
-    log_density = estimator.score_samples(X[test_indices])
-    if log_density.ndim == 1:
-        log_density = log_density[np.newaxis, :]
+    try:
+        log_density = np.atleast_2d(estimator.score_samples(X[test_indices]))
+    except RuntimeError as exc:
+        raise RuntimeError(
+            f"In split {split_idx + 1}, scoring the test samples failed. {exc}"
+        ) from exc
 
-    is_in_support = np.all(np.isfinite(log_density), axis=0)
-    if not np.any(is_in_support):
+    # Use the same test samples for every successful fit
+    has_finite_scores = np.all(np.isfinite(log_density), axis=0)
+    if not np.any(has_finite_scores):
         print(
-            f"In fold {split_idx}, all test data are outside the support of "
-            "the density fitted to the training data. "
+            f"In split {split_idx + 1}, no test samples have finite "
+            "log-density scores under the training fit."
         )
         return np.full(n_unique_V, np.nan, dtype=np.float64)
 
-    avg_log_likelihood = np.mean(log_density[:, is_in_support], axis=1)
+    avg_log_likelihood = _average_finite_scores(
+        log_density[:, has_finite_scores]
+    )
     if avg_log_likelihood.size < n_unique_V:
         padded = np.full(n_unique_V, np.nan, dtype=np.float64)
         padded[:avg_log_likelihood.size] = avg_log_likelihood
         avg_log_likelihood = padded
 
     if verbose:
-        if estimator_params["method"] in ("nlc", "tv"):
-            for V_idx in range(n_unique_V):
-                print(
-                    f"[CV {split_idx + 1}/{cv}] END ...... V = "
-                    f"{V_list[V_idx]:-6.2f}, avg log-likelihood = "
-                    f"{avg_log_likelihood[V_idx]:-8.4f} ..."
-                )
-        else: # estimator_params["method"] == "lc"
+        for end_prefix, score in zip(end_prefixes, avg_log_likelihood):
+            score_text = f"{score:.4f}"
+            if len(score_text) > score_width:
+                score_text = f"{score:.4e}"
             print(
-                f"[CV {split_idx + 1}/{cv}] END .................. "
-                f"avg log-likelihood = {avg_log_likelihood[0]:-8.4f} ..."
+                f"{end_prefix}{score_label}"
+                f"{score_text:>{score_width}}{end_suffix}"
             )
 
     return avg_log_likelihood
+
+
+def _average_finite_scores(scores: np.ndarray) -> np.ndarray:
+    """Average each row of finite scores without overflowing the sum."""
+    with np.errstate(over="ignore", invalid="ignore"):
+        means = np.mean(scores, axis=1)
+
+    overflowed = ~np.isfinite(means)
+    if np.any(overflowed):
+        # Rescale only rows whose ordinary mean overflowed. Their
+        # normalized scores lie in [-1, 1], so rescaling is safe.
+        large_scores = scores[overflowed]
+        scale = np.max(np.abs(large_scores), axis=1)
+        means[overflowed] = scale * np.mean(
+            large_scores / scale[:, np.newaxis], axis=1
+        )
+    return means
+
 
 class ParameterSearchCV:
     """Hyperparameter search over ``V`` using K-fold cross-validation.
@@ -262,16 +305,16 @@ class ParameterSearchCV:
     Parameters
     ----------
     estimator : NLCDensity
-        Density estimator to perform the hyperparameter search over. If
-        ``estimator.method`` is ``"lc"``, it is internally overridden to
-        ``"nlc"`` before the search.
+        Estimator providing the parameters for the search and final
+        refit. Each search uses a separate estimator. For an LC
+        estimator, the search uses NLC.
 
     V : sequence of floats
         Candidate values of the hyperparameter ``V`` to be evaluated.
 
     cv : int, default=5
-        Number of folds in the K-fold cross-validation. Must be at
-        least ``2``.
+        Number of folds for K-fold cross-validation. Must be at least
+        ``2``.
 
     random_state : int or None, default=None
         Random seed used for shuffling the samples before splitting
@@ -291,25 +334,28 @@ class ParameterSearchCV:
     Attributes
     ----------
     cv_results_ : dict
-        Dictionary of cross-validation results with the following keys:
+        Cross-validation results from the most recent successful search,
+        with the following keys:
 
         - "V" : ndarray
             Unique values of ``V`` considered in the search, in
-            ascending order.
+            increasing order.
 
         - "split{idx}_test_score" : ndarray
             Average test log-likelihoods for split ``idx``.
             One-dimensional array whose entries correspond to the unique
-            values of ``V``, in ascending order.
+            values of ``V``, in increasing order. Entries are ``np.nan``
+            for candidates that fail to fit or when the split has no
+            scoreable test samples.
 
         - "mean_test_score" : ndarray
-            Average test log-likelihood for each candidate ``V``,
-            computed by averaging over splits and ignoring splits where
-            all test samples fall outside the support of the density
-            fitted on the corresponding training set.
+            Average test log-likelihood for each candidate ``V``.
+            Splits with ``np.nan`` for every candidate are skipped.
+            A candidate missing a score on any remaining split has a
+            mean score of ``np.nan`` and is ineligible for selection.
 
     best_estimator_ : NLCDensity
-        Estimator refit on the entire dataset using the selected
+        New estimator fitted on the entire dataset using the selected
         best ``V``.
 
     best_score_ : float
@@ -318,7 +364,8 @@ class ParameterSearchCV:
 
     best_V_ : float
         Selected value of ``V`` that maximizes the average test
-        log-likelihood over all cv splits.
+        log-likelihood over the retained splits. If multiple candidates
+        tie, the smallest ``V`` is selected.
     """
     def __init__(
         self, estimator: NLCDensity, V: Union[float, Sequence[float]], 
@@ -351,68 +398,71 @@ class ParameterSearchCV:
         self : ParameterSearchCV
             Returns self.
         """
-        if self.estimator.method == "lc":
+        _validate_estimator_type(self.estimator)
+        estimator_params = self.estimator.get_params()
+        if estimator_params["method"] == "lc":
             print(
-                "Estimator method is set to 'lc'. Overriding it to 'nlc' for "
+                "The supplied estimator uses LC. Using NLC for "
                 "parameter search over V."
             )
-            self.estimator.set_params(method="nlc")
-        self.estimator.set_params(V=self.V)
+            estimator_params["method"] = "nlc"
+        estimator_params["V"] = self.V
+        search_estimator = NLCDensity(**estimator_params)
 
-        if self.verbose:
+        if self.verbose and isinstance(self.cv, numbers.Integral):
             n_unique_V = (
                 1 if isinstance(self.V, numbers.Real)
                 else len(set(float(v) for v in self.V))
             )
+            n_fits = int(self.cv) * n_unique_V
             print(
-                f"Fitting {self.cv} folds for each of {n_unique_V} "
-                f"candidates, totalling {self.cv * n_unique_V} fits"
+                f"Evaluating {n_unique_V} candidates across {self.cv} splits, "
+                f"totalling {n_fits} fits"
             )
 
         scores = cross_validate(
-            self.estimator, X, cv=self.cv, random_state=self.random_state,
+            search_estimator, X, cv=self.cv, random_state=self.random_state,
             verbose=self.verbose, n_jobs=self.n_jobs
         )
-
         cv_results = {"V": np.atleast_1d(scores["V"])}
+        test_scores = np.atleast_2d(scores["test_score"])
+        for split_idx, split_scores in enumerate(test_scores.T):
+            cv_results[f"split{split_idx}_test_score"] = split_scores
 
-        test_scores = scores["test_score"]
-        is_1d_array = (test_scores.ndim == 1)
-        for fold_idx in range(self.cv):
-            cv_results[f"split{fold_idx}_test_score"] = (
-                np.atleast_1d(test_scores[fold_idx]) if is_1d_array
-                else test_scores[:, fold_idx]
-            )
-
-        if is_1d_array:
-            cv_results["mean_test_score"] = np.atleast_1d(
-                np.nanmean(test_scores)
-            )
-        else:
-            # Ignore splits where all candidates failed
-            valid_splits = ~np.all(np.isnan(test_scores), axis=0)
-            if not np.any(valid_splits):
-                mean_scores = np.full(test_scores.shape[0], np.nan)
-            else:
-                valid_scores = test_scores[:, valid_splits]
-                mean_scores = np.mean(valid_scores, axis=1)
-
-            cv_results["mean_test_score"] = mean_scores
-
-        self.cv_results_ = cv_results
-
-        if np.all(np.isnan(cv_results["mean_test_score"])):
+        # Skip splits where no candidate has a score
+        valid_splits = ~np.all(np.isnan(test_scores), axis=0)
+        if not np.any(valid_splits):
             raise RuntimeError(
                 "All test scores are NaN. Cannot select the best V."
             )
 
-        best_V_idx = np.nanargmax(cv_results["mean_test_score"])
-        self.best_V_ = float(cv_results["V"][best_V_idx])
-        self.best_score_ = float(cv_results["mean_test_score"][best_V_idx])
+        valid_scores = test_scores[:, valid_splits]
+        has_all_scores = np.all(np.isfinite(valid_scores), axis=1)
+        mean_scores = np.full(test_scores.shape[0], np.nan)
+        mean_scores[has_all_scores] = _average_finite_scores(
+            valid_scores[has_all_scores]
+        )
+        cv_results["mean_test_score"] = mean_scores
+
+        eligible = np.flatnonzero(np.isfinite(mean_scores))
+        if eligible.size == 0:
+            raise RuntimeError(
+                "No candidate has a finite mean test score. "
+                "Cannot select the best V."
+            )
+
+        best_V_idx = eligible[np.argmax(mean_scores[eligible])]
+        best_V = float(cv_results["V"][best_V_idx])
+        best_score = float(mean_scores[best_V_idx])
 
         # Refit the estimator with the best V to the entire dataset
-        self.best_estimator_ = self.estimator.set_params(V=self.best_V_)
-        self.best_estimator_.fit(X)
+        search_estimator.set_params(V=best_V)
+        search_estimator.fit(X)
+
+        self.cv_results_ = cv_results
+        self.best_estimator_ = search_estimator
+        self.best_V_ = best_V
+        self.best_score_ = best_score
 
         return self
 
@@ -427,10 +477,9 @@ class ParameterSearchCV:
         Returns
         -------
         log_density : ndarray of shape (n_samples,)
-            Log-densities evaluated at the given data points. Points 
-            outside the support of the density fitted with the best
-            ``V`` are assigned ``-np.inf``. Refer to
-            ``NLCDensity.score_samples`` for more details.
+            Log-densities evaluated at the given data points. Points
+            more than ``support_tol`` outside the support are assigned
+            ``-np.inf``. See ``NLCDensity.score_samples`` for details.
         """
         if not hasattr(self, "best_estimator_"):
             raise RuntimeError(

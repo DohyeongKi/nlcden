@@ -1,17 +1,20 @@
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
 name = "nlcden"
 version = "0.1.0"
 authors = [
-    { name = "Dohyeong Ki", email = "dohyeong_ki@berkeley.edu"},
+    { name = "Dohyeong Ki", email = "d.ki@columbia.edu"},
     { name = "Arlene K. H. Kim", email = "arlenent@korea.ac.kr"},
     { name = "Adityanand Guntuboyina", email = "agun@berkeley.edu"},
 ]
 description = "Nearly log-concave density estimation"
 keywords = [
+    "convex optimization",
+    "density estimation",
+    "log-concavity",
     "maximum likelihood",
     "nonparametric",
     "shape-constrained",

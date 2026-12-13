@@ -4,11 +4,11 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![GitHub](https://img.shields.io/badge/GitHub-DohyeongKi%2Fnlcden-black?logo=github)](https://github.com/DohyeongKi/nlcden)
 
-`nlcden` is a Python package for nearly log-concave density estimation
-for univariate data. This method extends log-concave density estimation
+`nlcden` is a Python package for nearly log-concave (NLC) density
+estimation for univariate data. NLC extends log-concave density estimation
 by allowing controlled departures from log-concavity. The package fits
-nearly log-concave density estimators via convex optimization and
-provides cross-validation tools for hyperparameter selection.
+NLC density estimators via convex optimization and provides
+cross-validation tools for hyperparameter selection.
 Documentation with detailed descriptions of the methodology and
 theoretical background is forthcoming.
 
@@ -51,7 +51,7 @@ from nlcden import NLCDensity
 rng = np.random.default_rng(0)
 X = rng.standard_normal(1000)
 
-# Fit a nearly log-concave density estimator
+# Fit an NLC density estimator
 nlc_model = NLCDensity(V=1.0)
 nlc_model.fit(X)
 
@@ -74,7 +74,7 @@ log_density = nlc_model.score_samples(X_eval)
 `NLCDensity` follows a scikit-learn-style estimator interface. Key
 methods:
 
-- `fit(X)` — fit the estimator to one-dimensional data
+- `fit(X)` — fit the estimator to univariate data
 - `score_samples(X)` — evaluate the log-density at given points
 - `score(X)` — compute the log-likelihood of the data
 - `get_params()` / `set_params()` — get or set estimator parameters
@@ -82,15 +82,15 @@ methods:
 
 ## Hyperparameter
 
-The nearly log-concave density estimator has a single hyperparameter,
-`V`, which controls the allowed departures from log-concavity.
+For NLC, `V` is the single hyperparameter. It bounds the total upward
+variation of the log-density slope.
 
 ```python
 nlc_model = NLCDensity(V=1.0)
 ```
 
-You can also pass a sequence of `V` values to fit multiple nearly
-log-concave density estimators at once:
+You can also pass a sequence of `V` values to fit multiple NLC density
+estimators at once:
 
 ```python
 nlc_model = NLCDensity(V=[1.0, 2.0, 3.0])
@@ -143,14 +143,16 @@ nlc_model = NLCDensity(V=[1.0, 2.0, 3.0], solver="CLARABEL")
 
 ## Rounding
 
-To improve numerical stability, training data are automatically rounded
-before fitting. Since `nlcden` frequently uses the gaps between adjacent
-sorted data points during optimization, observations that are extremely
-close to each other can lead to numerical difficulties.
+Training data are automatically rounded before fitting. Since the
+optimizer repeatedly uses the gaps between consecutive distinct data
+values in sorted order, rounding improves numerical stability when
+those gaps are very small.
 
 By default, training data are rounded to 3 decimal places. This behavior
-can be modified using the `round_digits` argument and can be disabled by
-setting `round_digits=None`.
+can be modified using the `round_digits` argument and can be disabled
+by setting `round_digits=None`. Ties are combined, and each distinct
+value is weighted by its relative frequency. Fitting requires at least
+two distinct data values after rounding.
 
 ```python
 # Round training data to 2 decimal places
@@ -160,29 +162,53 @@ nlc_model = NLCDensity(V=[1.0, 2.0, 3.0], round_digits=2)
 # nlc_model = NLCDensity(V=[1.0, 2.0, 3.0], round_digits=None)
 ```
 
+After fitting a density to rounded data, `nlcden` extends its support by
+half a rounding unit on each side to account for rounding. It linearly
+extrapolates the log-density over the added intervals.
+
+
+## Integration Grid
+
+During optimization, `nlcden` uses the trapezoidal rule to approximate
+the integral of the density being fitted. The `subintervals_per_gap`
+argument specifies the number of equal-length trapezoidal panels between
+each pair of consecutive distinct training data values in sorted order.
+It must be a positive integer and defaults to 2.
+
+```python
+nlc_model = NLCDensity(V=1.0, subintervals_per_gap=3)
+```
+
+Because the optimizer uses an approximate integral, the fitted function
+can have total mass different from one. After optimization, `nlcden`
+normalizes the fitted density using its exact integral over the full
+support, including the support extensions when rounding is enabled.
+
 
 ## Estimation Methods
 
-In addition to nearly log-concave density estimation, `NLCDensity`
-supports two additional density estimation methods through the `method`
-argument:
+`NLCDensity` selects the estimation method through the `method` argument.
 
 | Method | Description |
 |---------|-------------|
-| `"nlc"` | Nearly log-concave density estimation (default) |
-| `"lc"` | Log-concave density estimation (see (Samworth, 2018) and references therein) |
-| `"tv"` | Total variation regularized density estimation (Koenker and Mizera, 2007) |
+| `"nlc"` | Nearly log-concave (NLC) density estimation (default) |
+| `"lc"` | Log-concave (LC) density estimation (see Samworth (2018) and references therein) |
+| `"tv"` | Total variation (TV) regularized density estimation (Koenker and Mizera, 2007) |
 
-For log-concave density estimation (`method="lc"`), the hyperparameter
-`V` is ignored. For total variation regularization (`method="tv"`), `V`
-controls the allowed departures from log-linearity, rather than the
-allowed departures from log-concavity.
+LC corresponds to the zero upward variation case (`V=0`) of NLC. For LC,
+the estimator ignores `V`.
+
+For TV, `V` bounds the total variation of the log-density slope, which
+includes both positive and negative variations. The integration grid
+points set by `subintervals_per_gap` also serve as the allowed knots at
+which the log-density slope can change. With the default of 2, the grid
+contains the distinct training data values and the midpoint of each gap.
 
 ```python
-# Fit a log-concave density estimator
+# Create an LC density estimator
 lc_model = NLCDensity(method="lc")
 
-# Fit a total variation regularization density estimator
+# Create a TV density estimator
 tv_model = NLCDensity(method="tv", V=[1.0, 2.0, 3.0])
 ```
 
@@ -203,7 +229,7 @@ from nlcden import NLCDensity, ParameterSearchCV
 rng = np.random.default_rng(0)
 X = rng.standard_normal(1000)
 
-# Create a nearly log-concave density estimator
+# Create an NLC density estimator
 nlc_model = NLCDensity()
 
 # Perform 5-fold cross-validation
@@ -223,16 +249,14 @@ X_eval = np.linspace(-3, 3, 100)
 log_density = parameter_search.score_samples(X_eval)
 ```
 
-Nearly log-concave density estimators are supported on the interval
-between the smallest and largest observations in the training data.
-Consequently, during K-fold cross-validation, some validation
-observations may lie outside the support of the estimator fitted to
-the corresponding training fold and therefore receive zero density.
-
-To address this issue, `nlcden` evaluates validation performance using
-only those validation observations that lie within the support of the
-corresponding training fold. When the sample size is sufficiently large,
-this excludes only a small fraction of the validation data.
+For NLC, the fitted density is supported on the range of training data
+used for fitting, with an extension when rounding is enabled. During
+K-fold cross-validation, some validation data may fall outside the
+support of the density fitted on the corresponding training fold and
+receive a log-density score of negative infinity. To address this issue,
+`nlcden` evaluates validation performance using only those validation data
+that have finite log-density scores. When the sample size is sufficiently
+large, this excludes only a small fraction of the validation data.
 
 The number of folds can be specified through the `cv` argument. The
 randomness used for shuffling data before K-fold splitting can be
@@ -288,7 +312,7 @@ import matplotlib.pyplot as plt
 
 # Mixture of shifted lognormal distributions
 class LognormalMixture:
-    n_mixtures = 3
+    n_components = 3
     mix_w = np.array([1/3, 1/3, 1/3])
     mix_gamma = np.array([0.4, 1.2, 2.4])
     mix_mu = np.array([0.5, 1.1, 2.6])
@@ -296,8 +320,8 @@ class LognormalMixture:
 
     def evaluate(self, x):
         x = np.asarray(x, dtype=float).ravel()
-        density = np.zeros((LognormalMixture.n_mixtures, x.size), dtype=float)
-        for mix_idx in range(LognormalMixture.n_mixtures):
+        density = np.zeros((LognormalMixture.n_components, x.size), dtype=float)
+        for mix_idx in range(LognormalMixture.n_components):
             density[mix_idx, :] = self._shifted_lognormal_pdf(
                 x, LognormalMixture.mix_gamma[mix_idx],
                 LognormalMixture.mix_mu[mix_idx],
@@ -320,7 +344,7 @@ class LognormalMixture:
     def sample(self, n_samples, random_seed=2026):
         rng = np.random.default_rng(seed=random_seed)
         comp_idx = rng.choice(
-            LognormalMixture.n_mixtures,
+            LognormalMixture.n_components,
             size=n_samples, p=LognormalMixture.mix_w
         )
         z = rng.standard_normal(size=n_samples)
@@ -335,14 +359,14 @@ class LognormalMixture:
 
 # Generate simulated data
 lognormal_mixture = LognormalMixture()
-X = lognormal_mixture.sample(3000)
+X = lognormal_mixture.sample(3000, random_seed=2026)
 
 # Evaluate the true density on a plotting grid
 plot_grid = np.linspace(0, 30, 10000)
 true_density = lognormal_mixture.evaluate(plot_grid)
 
 # Plot the histogram of the data together with the true density
-plt.figure(figsize=(8, 6))
+plt.figure(figsize=(6.5, 5))
 plt.hist(X, bins=30, density=True, color='gray', alpha=0.6)
 plt.plot(plot_grid, true_density, label='True density', color='black')
 plt.xlabel("x")
@@ -358,27 +382,28 @@ shown below:
 
 ![Histogram of Simulated Data and True Density](docs/images/lognormal_mixture.png)
 
-We fit a nearly log-concave density estimator to the data with `V`
+We fit an NLC density estimator to the data using MOSEK, with `V`
 selected via 10-fold cross-validation.
 
 ```python
 from nlcden import NLCDensity, ParameterSearchCV
 
-# Create a nearly log-concave density estimator
-nlc_model = NLCDensity()
+# Create an NLC density estimator
+nlc_model = NLCDensity(solver="MOSEK")
 
 # Select V using 10-fold cross-validation
 parameter_search = ParameterSearchCV(
-    nlc_model, V=np.logspace(-2, 2, num=10), cv=10, n_jobs=-1
+    nlc_model, V=np.logspace(-1, 2, num=10), cv=10, random_state=2026,
+    n_jobs=-1
 )
 parameter_search.fit(X)
 
-# Evaluate the fitted log-density on the plotting grid
-nlc_log_density = parameter_search.score_samples(plot_grid)
+# Evaluate the fitted density on the plotting grid
+nlc_density = np.exp(parameter_search.score_samples(plot_grid))
 
 # Plot the fitted density together with the true density
-plt.figure(figsize=(8, 6))
-plt.plot(plot_grid, np.exp(nlc_log_density), label="NLC estimate", color='red')
+plt.figure(figsize=(6.5, 5))
+plt.plot(plot_grid, nlc_density, label="NLC estimate", color='red')
 plt.plot(plot_grid, true_density, label='True density', color='black')
 plt.xlabel("x")
 plt.ylabel("Density")
@@ -388,10 +413,19 @@ plt.tight_layout()
 plt.show()
 ```
 
-The nearly log-concave density estimate with the selected value of `V`,
-together with the true density, is shown below:
+The NLC density estimate with the selected value of `V`, together with
+the true density, is shown below:
 
 ![True Density and Fitted Density](docs/images/nlc_estimate.png)
+
+The [standalone example](examples/lognormal_mixture.py) regenerates both
+figures in `docs/images/`. Run these commands from the repository root
+after setting up a MOSEK license. [MOSEK setup](#optional-mosek)
+
+```bash
+python -m pip install -e '.[mosek]' matplotlib
+python examples/lognormal_mixture.py
+```
 
 
 ## Citation

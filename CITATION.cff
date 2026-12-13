@@ -1,0 +1,28 @@
+cff-version: "1.2.0"
+message: "If you use nlcden in your research, please cite the paper below."
+title: nlcden
+version: "0.1.0"
+repository-code: "https://github.com/DohyeongKi/nlcden"
+authors:
+  - given-names: Dohyeong
+    family-names: Ki
+  - given-names: Arlene K. H.
+    family-names: Kim
+  - given-names: Adityanand
+    family-names: Guntuboyina
+
+preferred-citation:
+  type: article
+  status: preprint
+  title: "Nearly log-concave density estimation"
+  authors:
+    - given-names: Dohyeong
+      family-names: Ki
+    - given-names: Arlene K. H.
+      family-names: Kim
+    - given-names: Adityanand
+      family-names: Guntuboyina
+  # Fill in the paper's citation details when it is public.
+  # year:
+  # url:
+  # doi:
