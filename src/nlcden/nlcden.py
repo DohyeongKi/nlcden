@@ -15,6 +15,7 @@ from .optimization_solver import _VARIATION_BUDGET_RTOL, solve_cvx_problem
 # slopes.
 _LC_VARIATION_ATOL = 1e-3
 
+
 class NLCDensity:
     """
     Parameters
@@ -181,6 +182,218 @@ class NLCDensity:
 
         return self
 
+    def fit(self, X: ArrayLike) -> Self:
+        """Fit the density estimator to one-dimensional training data.
+
+        Parameters
+        ----------
+        X : array-like of shape (n_samples,)
+            One-dimensional array of training samples.
+
+        Returns
+        -------
+        self : NLCDensity
+            Returns self.
+
+        Warns
+        -----
+        RuntimeWarning
+            If the fitted density's log-slope variation is nonfinite or
+            exceeds the diagnostic threshold. For NLC and TV, warn when
+            the measured variation exceeds ``V`` by more than
+            ``_VARIATION_BUDGET_RTOL * V``. For LC, warn when upward
+            log-slope variation exceeds ``_LC_VARIATION_ATOL`` in
+            unit-interval coordinates, after allowing for roundoff in
+            neighboring slopes.
+
+            If floating-point rounding shifts an NLC interior knot or TV
+            panel boundary by more than ``_KNOT_FRACTION_TOL`` times the
+            width of its sample gap. The constant is defined in
+            ``optimization_solver``.
+
+            For NLC, if the solver returns a negative atom mass for an
+            interior knot.
+        """
+        self._validate_params()
+        X = np.asarray(X, dtype=np.float64).ravel()
+        n_samples = X.size
+        if not np.all(np.isfinite(X)):
+            raise ValueError(
+                "Training data must contain only finite values."
+            )
+
+        # Round the training samples to the specified number of decimal
+        # digits
+        if self.round_digits is not None:
+            with np.errstate(over="ignore", invalid="ignore"):
+                X = np.round(X, decimals=self.round_digits)
+            if not np.all(np.isfinite(X)):
+                raise ValueError("Rounding produced nonfinite training data.")
+
+        # Extract unique samples and compute their relative frequencies
+        # (np.unique returns a sorted array)
+        X_unique, counts = np.unique(X, return_counts=True)
+        if X_unique.size < 2:
+            raise ValueError(
+                "Training data must contain at least two distinct values."
+            )
+        sample_freqs = counts / n_samples
+
+        # Solve the maximum-likelihood estimation problems using CVXPY
+        fits, successful_V = solve_cvx_problem(
+            X_unique, sample_freqs, self.method, self.V,
+            subintervals_per_gap=self.subintervals_per_gap,
+            solver=self.solver, warm_start=self.warm_start, verbose=self.verbose
+        )
+
+        knots = fits[0][0]
+        if self.method == "nlc" and len(fits) > 1:
+            fits_knots = [fit_knots for fit_knots, _ in fits]
+            knots = np.unique(np.concatenate(fits_knots))
+
+        half_unit = self._rounding_half_unit()
+        with np.errstate(over="ignore"):
+            left, right = knots[[0, -1]] + [-half_unit, half_unit]
+        if not np.isfinite(left) or not np.isfinite(right):
+            raise RuntimeError("The extended density support is not finite.")
+
+        # Add only boundaries that are distinct in floating point
+        left_extension = np.array([left]) if left < knots[0] else np.empty(0)
+        right_extension = np.array([right]) if right > knots[-1] else np.empty(0)
+        evaluation_knots = np.concatenate((
+            left_extension, knots, right_extension
+        ))
+        fit_slice = slice(
+            left_extension.size, left_extension.size + knots.size
+        )
+
+        # Extrapolate and normalize on each fit's own knots, then
+        # evaluate on the shared grid. Its extra knots only subdivide
+        # affine segments.
+        log_density_rows = []
+        for fit_knots, log_heights in fits:
+            integration_knots = np.concatenate((
+                left_extension, fit_knots, right_extension
+            ))
+            integration_log_heights = np.concatenate((
+                _extrapolate_log_density(
+                    left_extension, fit_knots[:2], log_heights[:2]
+                ),
+                log_heights,
+                _extrapolate_log_density(
+                    right_extension, fit_knots[[-1, -2]], log_heights[[-1, -2]]
+                ),
+            ))
+            log_density = self._normalize_log_density(
+                integration_knots, integration_log_heights
+            )
+            if not np.array_equal(knots, fit_knots):
+                log_density = _interpolate_log_density(
+                    evaluation_knots, integration_knots, log_density
+                )
+            log_density_rows.append(log_density)
+
+        evaluation_log_density = np.stack(log_density_rows)
+        self._warn_if_variation_exceeds_bound(
+            evaluation_knots, evaluation_log_density, successful_V,
+            X_unique[-1] - X_unique[0]
+        )
+        self._evaluation_grid = evaluation_knots, evaluation_log_density
+        self.log_density_ = evaluation_log_density[:, fit_slice]
+        self.V_ = successful_V
+        self.knots_ = knots
+        self.is_fitted_ = True
+
+        return self
+
+    def score_samples(self, X: ArrayLike) -> np.ndarray:
+        """Evaluate the fitted log-densities at given data points.
+
+        Parameters
+        ----------
+        X : array-like of shape (n_samples,)
+            Points at which the log-densities are evaluated.
+
+        Returns
+        -------
+        log_density : ndarray
+            Log-densities evaluated at the given data points. For LC,
+            the array has shape ``(n_samples,)``. For NLC and TV, the
+            array has shape ``(n_samples,)`` if a single density is
+            fitted, and ``(n_successful_V, n_samples)`` if multiple
+            densities are fitted, where ``n_successful_V`` is the number
+            of values of ``V`` for which the density estimators are
+            fitted successfully. The rows correspond to the successful
+            values of ``V`` in increasing order. The log-density is
+            extrapolated linearly over the rounding extensions and
+            normalized over the resulting support. Points outside the
+            support by at most ``support_tol`` are scored at the nearest
+            endpoint. Points farther outside receive ``-np.inf``. A
+            nonfinite score at a point evaluated on the support raises
+            ``RuntimeError``.
+        """
+        if not getattr(self, "is_fitted_", False):
+            raise RuntimeError(
+                "Estimator is not fitted yet. "
+                "Call 'fit' before using this method."
+            )
+
+        X = np.asarray(X, dtype=np.float64).ravel()
+        if not np.all(np.isfinite(X)):
+            raise ValueError("Data must contain only finite values.")
+
+        log_density_at_X = np.full(
+            (self.log_density_.shape[0], X.size), -np.inf,
+            dtype=np.float64
+        )
+
+        # Fitted objects saved before rounding-aware normalization have
+        # only the fitted grid and use its endpoints for padded scores
+        knots, log_density = getattr(
+            self, "_evaluation_grid", (self.knots_, self.log_density_)
+        )
+        is_scored = self._is_in_support_with_tolerance(X)
+        X_eval = np.clip(X[is_scored], knots[0], knots[-1])
+        scores = _interpolate_log_density(X_eval, knots, log_density)
+        if not np.all(np.isfinite(scores)):
+            raise RuntimeError(
+                "Some samples within the density support or its boundary "
+                "tolerance have nonfinite log-density scores."
+            )
+        log_density_at_X[:, is_scored] = scores
+
+        return (
+            log_density_at_X if log_density_at_X.shape[0] > 1
+            else log_density_at_X[0, :]
+        )
+
+    def score(self, X: ArrayLike) -> Union[float, np.ndarray]:
+        """Compute the log-likelihood of the given data.
+
+        Parameters
+        ----------
+        X : array-like of shape (n_samples,)
+            Samples on which the log-likelihood is computed.
+
+        Returns
+        -------
+        log_likelihood : float or ndarray
+            Log-likelihoods of the data under the fitted densities. For
+            LC, the result is a scalar. For NLC and TV, the result is a
+            scalar if a single density is fitted. For multiple fitted
+            densities, the array has shape ``(n_successful_V,)``, where
+            ``n_successful_V`` is the number of values of ``V`` for
+            which the density estimators are fitted successfully. The
+            entries correspond to the successful values of ``V`` in
+            increasing order.
+        """
+        log_density = self.score_samples(X)
+
+        return (
+            float(np.sum(log_density)) if log_density.ndim == 1
+            else np.sum(log_density, axis=1)
+        )
+
     def _validate_params(self) -> None:
         """Validate types and values of parameters."""
         if (not isinstance(self.method, str)
@@ -308,130 +521,6 @@ class NLCDensity:
                 f"Invalid support_tol: {self.support_tol!r}. Must be positive."
             )
 
-    def fit(self, X: ArrayLike) -> Self:
-        """Fit the density estimator to one-dimensional training data.
-
-        Parameters
-        ----------
-        X : array-like of shape (n_samples,)
-            One-dimensional array of training samples.
-
-        Returns
-        -------
-        self : NLCDensity
-            Returns self.
-
-        Warns
-        -----
-        RuntimeWarning
-            If the fitted density's log-slope variation is nonfinite or
-            exceeds the diagnostic threshold. For NLC and TV, warn when
-            the measured variation exceeds ``V`` by more than
-            ``_VARIATION_BUDGET_RTOL * V``. For LC, warn when upward
-            log-slope variation exceeds ``_LC_VARIATION_ATOL`` in
-            unit-interval coordinates, after allowing for roundoff in
-            neighboring slopes.
-
-            If floating-point rounding shifts an NLC interior knot or TV
-            panel boundary by more than ``_KNOT_FRACTION_TOL`` times the
-            width of its sample gap. The constant is defined in
-            ``optimization_solver``.
-
-            For NLC, if the solver returns a negative atom mass for an
-            interior knot.
-        """
-        self._validate_params()
-        X = np.asarray(X, dtype=np.float64).ravel()
-        n_samples = X.size
-        if not np.all(np.isfinite(X)):
-            raise ValueError(
-                "Training data must contain only finite values."
-            )
-
-        # Round the training samples to the specified number of decimal
-        # digits
-        if self.round_digits is not None:
-            with np.errstate(over="ignore", invalid="ignore"):
-                X = np.round(X, decimals=self.round_digits)
-            if not np.all(np.isfinite(X)):
-                raise ValueError("Rounding produced nonfinite training data.")
-
-        # Extract unique samples and compute their relative frequencies
-        # (np.unique returns a sorted array)
-        X_unique, counts = np.unique(X, return_counts=True)
-        if X_unique.size < 2:
-            raise ValueError(
-                "Training data must contain at least two distinct values."
-            )
-        sample_freqs = counts / n_samples
-
-        # Solve the maximum-likelihood estimation problems using CVXPY
-        fits, successful_V = solve_cvx_problem(
-            X_unique, sample_freqs, self.method, self.V,
-            subintervals_per_gap=self.subintervals_per_gap,
-            solver=self.solver, warm_start=self.warm_start, verbose=self.verbose
-        )
-
-        knots = fits[0][0]
-        if self.method == "nlc" and len(fits) > 1:
-            fits_knots = [fit_knots for fit_knots, _ in fits]
-            knots = np.unique(np.concatenate(fits_knots))
-
-        half_unit = self._rounding_half_unit()
-        with np.errstate(over="ignore"):
-            left, right = knots[[0, -1]] + [-half_unit, half_unit]
-        if not np.isfinite(left) or not np.isfinite(right):
-            raise RuntimeError("The extended density support is not finite.")
-
-        # Add only boundaries that are distinct in floating point
-        left_extension = np.array([left]) if left < knots[0] else np.empty(0)
-        right_extension = np.array([right]) if right > knots[-1] else np.empty(0)
-        evaluation_knots = np.concatenate((
-            left_extension, knots, right_extension
-        ))
-        fit_slice = slice(
-            left_extension.size, left_extension.size + knots.size
-        )
-
-        # Extrapolate and normalize on each fit's own knots, then
-        # evaluate on the shared grid. Its extra knots only subdivide
-        # affine segments.
-        log_density_rows = []
-        for fit_knots, log_heights in fits:
-            integration_knots = np.concatenate((
-                left_extension, fit_knots, right_extension
-            ))
-            integration_log_heights = np.concatenate((
-                _extrapolate_log_density(
-                    left_extension, fit_knots[:2], log_heights[:2]
-                ),
-                log_heights,
-                _extrapolate_log_density(
-                    right_extension, fit_knots[[-1, -2]], log_heights[[-1, -2]]
-                ),
-            ))
-            log_density = self._normalize_log_density(
-                integration_knots, integration_log_heights
-            )
-            if not np.array_equal(knots, fit_knots):
-                log_density = _interpolate_log_density(
-                    evaluation_knots, integration_knots, log_density
-                )
-            log_density_rows.append(log_density)
-
-        evaluation_log_density = np.stack(log_density_rows)
-        self._warn_if_variation_exceeds_bound(
-            evaluation_knots, evaluation_log_density, successful_V,
-            X_unique[-1] - X_unique[0]
-        )
-        self._evaluation_grid = evaluation_knots, evaluation_log_density
-        self.log_density_ = evaluation_log_density[:, fit_slice]
-        self.V_ = successful_V
-        self.knots_ = knots
-        self.is_fitted_ = True
-
-        return self
-
     def _rounding_half_unit(self) -> float:
         return (
             0.0 if self.round_digits is None
@@ -527,94 +616,6 @@ class NLCDensity:
                 )
             warnings.warn(message, RuntimeWarning, stacklevel=3)
 
-    def score_samples(self, X: ArrayLike) -> np.ndarray:
-        """Evaluate the fitted log-densities at given data points.
-
-        Parameters
-        ----------
-        X : array-like of shape (n_samples,)
-            Points at which the log-densities are evaluated.
-
-        Returns
-        -------
-        log_density : ndarray
-            Log-densities evaluated at the given data points. For LC,
-            the array has shape ``(n_samples,)``. For NLC and TV, the
-            array has shape ``(n_samples,)`` if a single density is
-            fitted, and ``(n_successful_V, n_samples)`` if multiple
-            densities are fitted, where ``n_successful_V`` is the number
-            of values of ``V`` for which the density estimators are
-            fitted successfully. The rows correspond to the successful
-            values of ``V`` in increasing order. The log-density is
-            extrapolated linearly over the rounding extensions and
-            normalized over the resulting support. Points outside the
-            support by at most ``support_tol`` are scored at the nearest
-            endpoint. Points farther outside receive ``-np.inf``. A
-            nonfinite score at a point evaluated on the support raises
-            ``RuntimeError``.
-        """
-        if not getattr(self, "is_fitted_", False):
-            raise RuntimeError(
-                "Estimator is not fitted yet. "
-                "Call 'fit' before using this method."
-            )
-
-        X = np.asarray(X, dtype=np.float64).ravel()
-        if not np.all(np.isfinite(X)):
-            raise ValueError("Data must contain only finite values.")
-
-        log_density_at_X = np.full(
-            (self.log_density_.shape[0], X.size), -np.inf,
-            dtype=np.float64
-        )
-
-        # Fitted objects saved before rounding-aware normalization have
-        # only the fitted grid and use its endpoints for padded scores
-        knots, log_density = getattr(
-            self, "_evaluation_grid", (self.knots_, self.log_density_)
-        )
-        is_scored = self._is_in_support_with_tolerance(X)
-        X_eval = np.clip(X[is_scored], knots[0], knots[-1])
-        scores = _interpolate_log_density(X_eval, knots, log_density)
-        if not np.all(np.isfinite(scores)):
-            raise RuntimeError(
-                "Some samples within the density support or its boundary "
-                "tolerance have nonfinite log-density scores."
-            )
-        log_density_at_X[:, is_scored] = scores
-
-        return (
-            log_density_at_X if log_density_at_X.shape[0] > 1
-            else log_density_at_X[0, :]
-        )
-
-    def score(self, X: ArrayLike) -> Union[float, np.ndarray]:
-        """Compute the log-likelihood of the given data.
-
-        Parameters
-        ----------
-        X : array-like of shape (n_samples,)
-            Samples on which the log-likelihood is computed.
-
-        Returns
-        -------
-        log_likelihood : float or ndarray
-            Log-likelihoods of the data under the fitted densities. For
-            LC, the result is a scalar. For NLC and TV, the result is a
-            scalar if a single density is fitted. For multiple fitted
-            densities, the array has shape ``(n_successful_V,)``, where
-            ``n_successful_V`` is the number of values of ``V`` for
-            which the density estimators are fitted successfully. The
-            entries correspond to the successful values of ``V`` in
-            increasing order.
-        """
-        log_density = self.score_samples(X)
-
-        return (
-            float(np.sum(log_density)) if log_density.ndim == 1
-            else np.sum(log_density, axis=1)
-        )
-
     def _is_in_support_with_tolerance(self, X: np.ndarray) -> np.ndarray:
         if hasattr(self, "_evaluation_grid"):
             knots, _ = self._evaluation_grid
@@ -625,6 +626,7 @@ class NLCDensity:
             left = self.knots_[0] - half_unit - self.support_tol
             right = self.knots_[-1] + half_unit + self.support_tol
         return (X >= left) & (X <= right)
+
 
 def _extrapolate_log_density(
     X: np.ndarray, knots: np.ndarray, log_heights: np.ndarray
@@ -643,6 +645,7 @@ def _extrapolate_log_density(
         return log_heights[0] + np.ldexp(
             delta * padding / width, delta_exp + padding_exp - width_exp
         )
+
 
 def _interpolate_log_density(
     X: np.ndarray, knots: np.ndarray, log_density: np.ndarray

@@ -8,6 +8,7 @@ from sklearn.model_selection import KFold
 
 from .nlcden import NLCDensity
 
+
 def cross_validate(
     estimator: NLCDensity, X: ArrayLike, cv: int = 5,
     random_state: Optional[int] = None, verbose: bool = False,
@@ -161,146 +162,6 @@ def cross_validate(
     return scores
 
 
-def _validate_estimator_type(estimator: object) -> None:
-    if not isinstance(estimator, NLCDensity):
-        raise TypeError(
-            f"Invalid estimator: {estimator!r}. Must be a NLCDensity object."
-        )
-
-
-def _fit_and_evaluate_split(
-    estimator_params: dict, X: np.ndarray,
-    train_indices: np.ndarray, test_indices: np.ndarray,
-    verbose: bool, split_idx: int, cv: int, V_list: List[float]
-) -> np.ndarray:
-    """Fit a fresh estimator on one cv split and return average test
-    log-likelihoods for each value of ``V``.
-
-    Parameters
-    ----------
-    estimator_params : dict
-        Parameters to construct a fresh estimator for the current split.
-
-    X : ndarray of shape (n_samples,)
-        One-dimensional array of all samples.
-
-    train_indices : ndarray
-        Integer indices for the training samples of the current split.
-
-    test_indices : ndarray
-        Integer indices for the test samples of the current split.
-
-    verbose : bool
-        Whether to print progress and average test log-likelihoods.
-
-    split_idx : int
-        Index of the current split (0-based).
-
-    cv : int
-        Total number of cv splits.
-
-    V_list : list of floats
-        Unique values of ``V`` given to the estimator. Ignored for LC.
-
-    Returns
-    -------
-    avg_log_likelihood : ndarray
-        Average test log-likelihoods for the current split. For LC, the
-        array has shape ``(1,)``. For NLC and TV, the array has shape
-        ``(n_unique_V,)``, with one entry per value in ``V_list``. All
-        entries are ``np.nan`` if no test sample has a finite
-        log-density score for every successful fit. When only some fits
-        succeed, entries for other values of ``V`` are set to
-        ``np.nan``. If no fit succeeds, the error identifies the split.
-    """
-    if verbose:
-        split_width = len(str(cv))
-        split_prefix = f"[CV {split_idx + 1:>{split_width}}/{cv}]"
-        if estimator_params["method"] in ("nlc", "tv"):
-            V_labels = [repr(V) for V in V_list]
-            V_width = max(map(len, V_labels))
-            end_prefixes = [
-                f"{split_prefix} END ...... V = {label:>{V_width}}, "
-                for label in V_labels
-            ]
-        else:
-            end_prefixes = [f"{split_prefix} END .................. "]
-
-        score_label = "avg log-likelihood = "
-        # Four decimals in scientific notation fit any float64 score
-        score_width = 12
-        end_suffix = " ..."
-        line_width = (
-            len(end_prefixes[0]) + len(score_label) + score_width
-            + len(end_suffix)
-        )
-        print(f"{split_prefix} START ".ljust(line_width, "."))
-
-    n_unique_V = len(V_list)
-
-    try:
-        estimator = NLCDensity(**estimator_params)
-        estimator.fit(X[train_indices])
-    except (TypeError, ValueError, RuntimeError, ArithmeticError) as exc:
-        raise type(exc)(
-            f"In split {split_idx + 1}, fitting the training samples failed. "
-            f"{exc}"
-        ) from exc
-
-    try:
-        log_density = np.atleast_2d(estimator.score_samples(X[test_indices]))
-    except RuntimeError as exc:
-        raise RuntimeError(
-            f"In split {split_idx + 1}, scoring the test samples failed. {exc}"
-        ) from exc
-
-    # Use the same test samples for every successful fit
-    has_finite_scores = np.all(np.isfinite(log_density), axis=0)
-    if not np.any(has_finite_scores):
-        print(
-            f"In split {split_idx + 1}, no test samples have finite "
-            "log-density scores under the training fit."
-        )
-        return np.full(n_unique_V, np.nan, dtype=np.float64)
-
-    avg_log_likelihood = _average_finite_scores(
-        log_density[:, has_finite_scores]
-    )
-    if avg_log_likelihood.size < n_unique_V:
-        padded = np.full(n_unique_V, np.nan, dtype=np.float64)
-        padded[:avg_log_likelihood.size] = avg_log_likelihood
-        avg_log_likelihood = padded
-
-    if verbose:
-        for end_prefix, score in zip(end_prefixes, avg_log_likelihood):
-            score_text = f"{score:.4f}"
-            if len(score_text) > score_width:
-                score_text = f"{score:.4e}"
-            print(
-                f"{end_prefix}{score_label}"
-                f"{score_text:>{score_width}}{end_suffix}"
-            )
-
-    return avg_log_likelihood
-
-
-def _average_finite_scores(scores: np.ndarray) -> np.ndarray:
-    """Average each row of finite scores without overflowing the sum."""
-    with np.errstate(over="ignore", invalid="ignore"):
-        means = np.mean(scores, axis=1)
-
-    overflowed = ~np.isfinite(means)
-    if np.any(overflowed):
-        # Rescale only rows whose ordinary mean overflowed. Their
-        # normalized scores lie in [-1, 1], so rescaling is safe.
-        large_scores = scores[overflowed]
-        scale = np.max(np.abs(large_scores), axis=1)
-        means[overflowed] = scale * np.mean(
-            large_scores / scale[:, np.newaxis], axis=1
-        )
-    return means
-
-
 class ParameterSearchCV:
     """Hyperparameter search over ``V`` using K-fold cross-validation.
 
@@ -369,6 +230,7 @@ class ParameterSearchCV:
         log-likelihood over the retained splits. If multiple candidates
         tie, the smallest ``V`` is selected.
     """
+
     def __init__(
         self, estimator: NLCDensity, V: Union[float, Sequence[float]], 
         cv: int = 5, random_state: Optional[int] = None, verbose: bool = False,
@@ -512,3 +374,143 @@ class ParameterSearchCV:
             )
 
         return self.best_estimator_.score(X)
+
+
+def _validate_estimator_type(estimator: object) -> None:
+    if not isinstance(estimator, NLCDensity):
+        raise TypeError(
+            f"Invalid estimator: {estimator!r}. Must be a NLCDensity object."
+        )
+
+
+def _fit_and_evaluate_split(
+    estimator_params: dict, X: np.ndarray,
+    train_indices: np.ndarray, test_indices: np.ndarray,
+    verbose: bool, split_idx: int, cv: int, V_list: List[float]
+) -> np.ndarray:
+    """Fit a fresh estimator on one cv split and return average test
+    log-likelihoods for each value of ``V``.
+
+    Parameters
+    ----------
+    estimator_params : dict
+        Parameters to construct a fresh estimator for the current split.
+
+    X : ndarray of shape (n_samples,)
+        One-dimensional array of all samples.
+
+    train_indices : ndarray
+        Integer indices for the training samples of the current split.
+
+    test_indices : ndarray
+        Integer indices for the test samples of the current split.
+
+    verbose : bool
+        Whether to print progress and average test log-likelihoods.
+
+    split_idx : int
+        Index of the current split (0-based).
+
+    cv : int
+        Total number of cv splits.
+
+    V_list : list of floats
+        Unique values of ``V`` given to the estimator. Ignored for LC.
+
+    Returns
+    -------
+    avg_log_likelihood : ndarray
+        Average test log-likelihoods for the current split. For LC, the
+        array has shape ``(1,)``. For NLC and TV, the array has shape
+        ``(n_unique_V,)``, with one entry per value in ``V_list``. All
+        entries are ``np.nan`` if no test sample has a finite
+        log-density score for every successful fit. When only some fits
+        succeed, entries for other values of ``V`` are set to
+        ``np.nan``. If no fit succeeds, the error identifies the split.
+    """
+    if verbose:
+        split_width = len(str(cv))
+        split_prefix = f"[CV {split_idx + 1:>{split_width}}/{cv}]"
+        if estimator_params["method"] in ("nlc", "tv"):
+            V_labels = [repr(V) for V in V_list]
+            V_width = max(map(len, V_labels))
+            end_prefixes = [
+                f"{split_prefix} END ...... V = {label:>{V_width}}, "
+                for label in V_labels
+            ]
+        else:
+            end_prefixes = [f"{split_prefix} END .................. "]
+
+        score_label = "avg log-likelihood = "
+        # Four decimals in scientific notation fit any float64 score
+        score_width = 12
+        end_suffix = " ..."
+        line_width = (
+            len(end_prefixes[0]) + len(score_label) + score_width
+            + len(end_suffix)
+        )
+        print(f"{split_prefix} START ".ljust(line_width, "."))
+
+    n_unique_V = len(V_list)
+
+    try:
+        estimator = NLCDensity(**estimator_params)
+        estimator.fit(X[train_indices])
+    except (TypeError, ValueError, RuntimeError, ArithmeticError) as exc:
+        raise type(exc)(
+            f"In split {split_idx + 1}, fitting the training samples failed. "
+            f"{exc}"
+        ) from exc
+
+    try:
+        log_density = np.atleast_2d(estimator.score_samples(X[test_indices]))
+    except RuntimeError as exc:
+        raise RuntimeError(
+            f"In split {split_idx + 1}, scoring the test samples failed. {exc}"
+        ) from exc
+
+    # Use the same test samples for every successful fit
+    has_finite_scores = np.all(np.isfinite(log_density), axis=0)
+    if not np.any(has_finite_scores):
+        print(
+            f"In split {split_idx + 1}, no test samples have finite "
+            "log-density scores under the training fit."
+        )
+        return np.full(n_unique_V, np.nan, dtype=np.float64)
+
+    avg_log_likelihood = _average_finite_scores(
+        log_density[:, has_finite_scores]
+    )
+    if avg_log_likelihood.size < n_unique_V:
+        padded = np.full(n_unique_V, np.nan, dtype=np.float64)
+        padded[:avg_log_likelihood.size] = avg_log_likelihood
+        avg_log_likelihood = padded
+
+    if verbose:
+        for end_prefix, score in zip(end_prefixes, avg_log_likelihood):
+            score_text = f"{score:.4f}"
+            if len(score_text) > score_width:
+                score_text = f"{score:.4e}"
+            print(
+                f"{end_prefix}{score_label}"
+                f"{score_text:>{score_width}}{end_suffix}"
+            )
+
+    return avg_log_likelihood
+
+
+def _average_finite_scores(scores: np.ndarray) -> np.ndarray:
+    """Average each row of finite scores without overflowing the sum."""
+    with np.errstate(over="ignore", invalid="ignore"):
+        means = np.mean(scores, axis=1)
+
+    overflowed = ~np.isfinite(means)
+    if np.any(overflowed):
+        # Rescale only rows whose ordinary mean overflowed. Their
+        # normalized scores lie in [-1, 1], so rescaling is safe.
+        large_scores = scores[overflowed]
+        scale = np.max(np.abs(large_scores), axis=1)
+        means[overflowed] = scale * np.mean(
+            large_scores / scale[:, np.newaxis], axis=1
+        )
+    return means
