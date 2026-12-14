@@ -1,10 +1,12 @@
-import numpy as np
-import cvxpy as cp
 import numbers
 import warnings
 from collections.abc import Iterator
-from typing import Self, Optional, Union, Sequence
+from typing import Optional, Self, Sequence, Union
+
+import cvxpy as cp
+import numpy as np
 from numpy.typing import ArrayLike
+
 from .optimization_solver import _VARIATION_BUDGET_RTOL, solve_cvx_problem
 
 # Log-concavity requires zero upward log-slope variation. Warn when

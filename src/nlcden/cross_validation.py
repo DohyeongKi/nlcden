@@ -1,9 +1,11 @@
-import numpy as np
 import numbers
-from typing import Self, Optional, Union, Sequence, List
+from typing import List, Optional, Self, Sequence, Union
+
+import numpy as np
+from joblib import Parallel, delayed
 from numpy.typing import ArrayLike
 from sklearn.model_selection import KFold
-from joblib import Parallel, delayed
+
 from .nlcden import NLCDensity
 
 def cross_validate(

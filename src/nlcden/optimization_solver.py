@@ -1,8 +1,9 @@
-import numpy as np
-import cvxpy as cp
 import numbers
 import warnings
-from typing import Optional, Union, Sequence
+from typing import Optional, Sequence, Union
+
+import cvxpy as cp
+import numpy as np
 
 # Relative tolerance for the NLC and TV variation budgets. It applies
 # when validating solver results and checking the fitted density after
