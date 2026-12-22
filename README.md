@@ -5,10 +5,10 @@
 [![GitHub](https://img.shields.io/badge/GitHub-DohyeongKi%2Fnlcden-black?logo=github)](https://github.com/DohyeongKi/nlcden)
 
 `nlcden` is a Python package for nearly log-concave (NLC) density
-estimation for univariate data. NLC extends log-concave density 
-estimation by allowing controlled departures from log-concavity. The 
+estimation for univariate data. NLC extends log-concave density
+estimation by allowing controlled departures from log-concavity. The
 package fits NLC density estimators via convex optimization and provides
-cross-validation tools for hyperparameter selection. For more details on 
+cross-validation tools for hyperparameter selection. For more details on
 the methodology, see the [paper](https://arxiv.org/abs/2612.34126).
 
 
@@ -192,7 +192,7 @@ support, including the support extensions when rounding is enabled.
 |---------|-------------|
 | `"nlc"` | Nearly log-concave (NLC) density estimation (default) |
 | `"lc"` | Log-concave (LC) density estimation (see Samworth (2018) and references therein) |
-| `"tv"` | Total variation (TV) regularized density estimation (Koenker and Mizera, 2007) |
+| `"tv"` | Total variation (TV) regularized density estimation (Koenker and Mizera (2007)) |
 
 LC corresponds to the zero upward variation case (`V=0`) of NLC. For LC,
 the estimator ignores `V`.
@@ -443,8 +443,9 @@ python examples/lognormal_mixture.py
 
 If you use `nlcden` in your research, please cite:
 
-- Ki, D., A. K. H. Kim, and A. Guntuboyina (2026). *Nearly Log-Concave
-  Density Estimation*. [arXiv:2612.34126](https://arxiv.org/abs/2612.34126).
+- Ki, D., A. K. H. Kim, and A. Guntuboyina (2026+). Nearly log-concave
+density estimation. Available at
+[https://arxiv.org/abs/2612.34126](https://arxiv.org/abs/2612.34126).
 
 
 ## References
@@ -454,4 +455,5 @@ estimation. *Statistical Science*, **33**(4), 493–509.
 
 - Koenker, R., and I. Mizera (2007). Density estimation by total
 variation regularization. In *Advances in Statistical Modeling and
-Inference* (pp. 613–633). World Scientific.
+Inference*. Volume 3 of *Series in Biostatistics*. pp. 613–633. World
+Scientific.
