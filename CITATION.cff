@@ -14,7 +14,7 @@ authors:
 preferred-citation:
   type: article
   status: preprint
-  title: "Nearly log-concave density estimation"
+  title: "Nearly Log-Concave Density Estimation"
   authors:
     - given-names: Dohyeong
       family-names: Ki
@@ -22,7 +22,6 @@ preferred-citation:
       family-names: Kim
     - given-names: Adityanand
       family-names: Guntuboyina
-  # Fill in the paper's citation details when it is public.
-  # year:
-  # url:
-  # doi:
+  year: 2026
+  url: "https://arxiv.org/abs/2612.34126"
+  doi: "10.48550/arXiv.2612.34126"

@@ -5,12 +5,11 @@
 [![GitHub](https://img.shields.io/badge/GitHub-DohyeongKi%2Fnlcden-black?logo=github)](https://github.com/DohyeongKi/nlcden)
 
 `nlcden` is a Python package for nearly log-concave (NLC) density
-estimation for univariate data. NLC extends log-concave density estimation
-by allowing controlled departures from log-concavity. The package fits
-NLC density estimators via convex optimization and provides
-cross-validation tools for hyperparameter selection.
-Documentation with detailed descriptions of the methodology and
-theoretical background is forthcoming.
+estimation for univariate data. NLC extends log-concave density 
+estimation by allowing controlled departures from log-concavity. The 
+package fits NLC density estimators via convex optimization and provides
+cross-validation tools for hyperparameter selection. For more details on 
+the methodology, see the [paper](https://arxiv.org/abs/2612.34126).
 
 
 ## Installation
@@ -392,7 +391,7 @@ plt.show()
 The histogram of the simulated data and the true density function are
 shown below:
 
-![Histogram of Simulated Data and True Density](docs/images/lognormal_mixture.png)
+![Histogram of Simulated Data and True Density](https://raw.githubusercontent.com/DohyeongKi/nlcden/v0.1.0/docs/images/lognormal_mixture.png)
 
 We fit an NLC density estimator to the data using MOSEK, with `V`
 selected via 10-fold cross-validation.
@@ -428,7 +427,7 @@ plt.show()
 The NLC density estimate with the selected value of `V`, together with
 the true density, is shown below:
 
-![True Density and Fitted Density](docs/images/nlc_estimate.png)
+![True Density and Fitted Density](https://raw.githubusercontent.com/DohyeongKi/nlcden/v0.1.0/docs/images/nlc_estimate.png)
 
 The [standalone example](examples/lognormal_mixture.py) regenerates both
 figures in `docs/images/`. Run these commands from the repository root
@@ -444,8 +443,8 @@ python examples/lognormal_mixture.py
 
 If you use `nlcden` in your research, please cite:
 
-- Ki, D., A. K. H. Kim, and A. Guntuboyina. *Nearly log-concave density
-estimation*. Forthcoming.
+- Ki, D., A. K. H. Kim, and A. Guntuboyina (2026). *Nearly Log-Concave
+  Density Estimation*. [arXiv:2612.34126](https://arxiv.org/abs/2612.34126).
 
 
 ## References
